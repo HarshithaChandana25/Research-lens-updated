@@ -10,35 +10,46 @@ import {
   Bookmark,
   Eye,
   ArrowRight,
-  Database,
-  ExternalLink,
   ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react'
 import {
   validatePdfFile,
   uploadPdfForExtraction,
-  generateDemoExtraction,
-  MAX_PDF_SIZE_BYTES,
 } from '../services/pdfService'
-import { checkBackendHealth } from '../services/api'
+import { requestPaperAnalysis } from '../services/analysisService'
+import { checkDuplicatePaper } from '../services/researchService'
+
+function parseAuthorsList(rawAuthor) {
+  if (Array.isArray(rawAuthor)) return rawAuthor.filter(Boolean)
+  if (typeof rawAuthor !== 'string' || !rawAuthor.trim()) return []
+  return rawAuthor.split(/[,;]/).map(s => s.trim()).filter(Boolean)
+}
 
 export default function UploadPapers({
-  savedUploads = [],
-  onUploadSuccess,
-  onSaveUpload,
-  onDeleteUpload,
+  authUser = null,
+  sessionUploads = [],
+  userPapers = [],
+  onExtracted,
+  onSavePaper,
+  onPersistAnalysis,
   onOpenAnalysis,
+  onOpenAuth,
   onToast,
 }) {
   const fileInputRef = useRef(null)
+  const uploadInFlight = useRef(false)
+  const analyzeInFlight = useRef(false)
+
   const [dragActive, setDragActive] = useState(false)
   const [selectedFile, setSelectedFile] = useState(null)
   const [uploadLoading, setUploadLoading] = useState(false)
-  const [uploadProgress, setUploadProgress] = useState(0)
+  const [analyzingAndSaving, setAnalyzingAndSaving] = useState(false)
+  const [savingPaper, setSavingPaper] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
+  const [duplicateMatches, setDuplicateMatches] = useState([])
   const [successResult, setSuccessResult] = useState(null)
   const [previewTab, setPreviewTab] = useState('metadata') // 'metadata' | 'text'
-  const [recentUploads, setRecentUploads] = useState(savedUploads)
 
   const handleDrag = (e) => {
     e.preventDefault()
@@ -62,11 +73,13 @@ export default function UploadPapers({
   const handleFileInput = (e) => {
     if (e.target.files && e.target.files[0]) {
       processSelectedFile(e.target.files[0])
+      e.target.value = ''
     }
   }
 
   const processSelectedFile = async (file) => {
     setErrorMessage('')
+    setDuplicateMatches([])
     setSuccessResult(null)
 
     const validation = await validatePdfFile(file)
@@ -80,34 +93,17 @@ export default function UploadPapers({
   }
 
   const handleUploadAndExtract = async () => {
-    if (!selectedFile || uploadLoading) return
+    if (!selectedFile || uploadInFlight.current) return
 
+    uploadInFlight.current = true
     setUploadLoading(true)
-    setUploadProgress(20)
     setErrorMessage('')
+    setDuplicateMatches([])
 
     try {
-      // Check if backend is alive
-      const health = await checkBackendHealth()
-      setUploadProgress(45)
-
-      let result
-      if (health.online) {
-        setUploadProgress(65)
-        result = await uploadPdfForExtraction(selectedFile)
-        setUploadProgress(100)
-      } else {
-        // Backend offline -> provide demo extraction with transparent notice
-        setUploadProgress(85)
-        await new Promise(r => setTimeout(r, 600)) // smooth UI feel
-        result = generateDemoExtraction(selectedFile)
-        setUploadProgress(100)
-      }
-
-      setSuccessResult(result)
+      const result = await uploadPdfForExtraction(selectedFile)
       const uploadRecord = {
-        id: `upload-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-        paperId: `upload-${Date.now()}`,
+        id: `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         filename: result.filename,
         clientFilename: selectedFile.name,
         fileSize: selectedFile.size,
@@ -115,17 +111,118 @@ export default function UploadPapers({
         metadata: result.metadata,
         full_text: result.full_text,
         pages: result.pages,
-        isDemoExtraction: result.isDemoExtraction,
-        createdAt: new Date().toISOString(),
+        createdAt: result.extractedAt,
       }
 
-      onUploadSuccess?.(uploadRecord)
-      setRecentUploads(prev => [uploadRecord, ...prev])
-      onToast?.(`Extracted text from ${selectedFile.name} successfully.`)
+      // Check duplicates against authenticated user's Supabase library
+      if (authUser) {
+        const candidateTitle = result.metadata?.title || selectedFile.name.replace(/\.pdf$/i, '')
+        try {
+          const dupRes = await checkDuplicatePaper(candidateTitle, null)
+          if (dupRes?.is_duplicate && Array.isArray(dupRes.matches)) {
+            setDuplicateMatches(dupRes.matches)
+          }
+        } catch {
+          // Duplicate check is non-blocking
+        }
+      }
+
+      setSuccessResult(uploadRecord)
+      onExtracted?.(uploadRecord)
+      onToast?.(`Extracted text from ${selectedFile.name} via PyMuPDF.`)
     } catch (err) {
-      setErrorMessage(err.message || 'PDF extraction failed. Please try again.')
+      setErrorMessage(err instanceof Error ? err.message : 'PDF extraction failed.')
     } finally {
+      uploadInFlight.current = false
       setUploadLoading(false)
+    }
+  }
+
+  const buildPaperPayload = (record, analysis = null) => {
+    const title = (
+      (analysis?.research_title && analysis.research_title !== 'Unable to Assess' ? analysis.research_title : '') ||
+      record.metadata?.title ||
+      record.clientFilename ||
+      record.filename ||
+      'Untitled Research Paper'
+    ).replace(/\.pdf$/i, '').trim()
+
+    const authors = Array.isArray(analysis?.authors) && analysis.authors.length
+      ? analysis.authors
+      : parseAuthorsList(record.metadata?.author)
+
+    const abstract = analysis?.abstract && analysis.abstract !== 'Unable to Assess'
+      ? analysis.abstract
+      : record.full_text.slice(0, 1200)
+
+    return {
+      title,
+      abstract,
+      authors,
+      journal: record.metadata?.subject || null,
+    }
+  }
+
+  const handleSaveToSupabase = async () => {
+    if (!successResult || savingPaper) return
+    if (!authUser) {
+      onOpenAuth?.('login')
+      return
+    }
+    setSavingPaper(true)
+    setErrorMessage('')
+    try {
+      const created = await onSavePaper?.(buildPaperPayload(successResult))
+      if (created) {
+        setSuccessResult(prev => ({ ...prev, paperId: created.id }))
+        onToast?.(`Saved "${created.title}" to Supabase.`)
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to save paper to Supabase.')
+    } finally {
+      setSavingPaper(false)
+    }
+  }
+
+  const handleAnalyzeAndSave = async () => {
+    if (!successResult || analyzeInFlight.current) return
+    analyzeInFlight.current = true
+    setAnalyzingAndSaving(true)
+    setErrorMessage('')
+
+    try {
+      const analysisResp = await requestPaperAnalysis(successResult.full_text, successResult.pages)
+      const analysis = analysisResp?.analysis
+      if (!analysis) {
+        throw new Error('Backend did not return a valid analysis payload.')
+      }
+
+      let savedPaperId = successResult.paperId || null
+      if (authUser) {
+        if (!savedPaperId) {
+          const createdPaper = await onSavePaper?.(buildPaperPayload(successResult, analysis))
+          savedPaperId = createdPaper?.id || null
+        }
+        await onPersistAnalysis?.(analysis, savedPaperId)
+      }
+
+      const enriched = {
+        ...successResult,
+        paperId: savedPaperId,
+        analysis,
+      }
+      setSuccessResult(enriched)
+      onToast?.(
+        authUser
+          ? 'Gemini analysis completed and saved to Supabase.'
+          : 'Gemini analysis completed. Sign in to persist results to Supabase.',
+      )
+      onOpenAnalysis?.(enriched)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Gemini analysis failed.')
+    } finally {
+      analyzeInFlight.current = false
+      setAnalyzingAndSaving(false)
     }
   }
 
@@ -141,11 +238,11 @@ export default function UploadPapers({
     <div className="upload-page">
       <div className="page-intro-box">
         <div className="intro-content">
-          <div className="eyebrow"><ShieldCheck size={14} /> PYMUPDF PDF EXTRACTION PIPELINE</div>
+          <div className="eyebrow"><ShieldCheck size={14} /> PYMUPDF PDF EXTRACTION & GEMINI PIPELINE</div>
           <h2>Upload Research Papers</h2>
           <p>
-            Extract selectable text, structured page boundaries, and embedded author metadata from academic PDF manuscripts.
-            Integrates directly with the FastAPI backend service.
+            Upload a PDF to extract selectable text and page boundaries via FastAPI (PyMuPDF),
+            run structured Gemini AI analysis, and save both the paper and analysis to Supabase.
           </p>
         </div>
         <div className="intro-badge">
@@ -154,8 +251,20 @@ export default function UploadPapers({
         </div>
       </div>
 
+      {!authUser && (
+        <div className="notice-box" style={{ marginBottom: 18 }}>
+          <AlertCircle size={16} />
+          <span>
+            You can extract and analyze PDFs now, or{' '}
+            <button type="button" className="text-link" onClick={onOpenAuth}>
+              sign in
+            </button>{' '}
+            to save papers and analyses persistently to Supabase.
+          </span>
+        </div>
+      )}
+
       <div className="upload-grid">
-        {/* Left Column: Drag & Drop Zone */}
         <div className="upload-column-main">
           <div
             className={`dropzone-card ${dragActive ? 'drag-active' : ''} ${selectedFile ? 'has-file' : ''}`}
@@ -179,7 +288,7 @@ export default function UploadPapers({
 
             <div className="dropzone-copy">
               <h3>{selectedFile ? selectedFile.name : 'Choose a PDF file or drag & drop it here'}</h3>
-              <p>Supports scientific manuscripts, preprints, conference proceedings (up to 15 MB)</p>
+              <p>Supports text-based academic PDFs up to 15 MB (scanned image-only PDFs without OCR are rejected)</p>
             </div>
 
             <button
@@ -194,7 +303,6 @@ export default function UploadPapers({
             </button>
           </div>
 
-          {/* Selected File Details & Actions */}
           {selectedFile && (
             <div className="selected-file-card">
               <div className="file-info-row">
@@ -209,6 +317,7 @@ export default function UploadPapers({
                     setSelectedFile(null)
                     setSuccessResult(null)
                     setErrorMessage('')
+                    setDuplicateMatches([])
                   }}
                   title="Remove file"
                 >
@@ -216,20 +325,8 @@ export default function UploadPapers({
                 </button>
               </div>
 
-              {uploadLoading && (
-                <div className="upload-progress-wrap">
-                  <div className="progress-bar">
-                    <div className="progress-fill" style={{ width: `${uploadProgress}%` }} />
-                  </div>
-                  <div className="progress-label">
-                    <span><LoaderCircle size={13} className="spin" /> Processing document and extracting text...</span>
-                    <span>{uploadProgress}%</span>
-                  </div>
-                </div>
-              )}
-
               {errorMessage && (
-                <div className="status-banner error">
+                <div className="status-banner error" role="alert" style={{ marginTop: 12 }}>
                   <AlertCircle size={16} />
                   <span>{errorMessage}</span>
                 </div>
@@ -238,7 +335,7 @@ export default function UploadPapers({
               <div className="upload-action-row">
                 <button
                   className="btn primary"
-                  disabled={uploadLoading}
+                  disabled={uploadLoading || analyzingAndSaving}
                   onClick={handleUploadAndExtract}
                 >
                   {uploadLoading ? (
@@ -247,44 +344,46 @@ export default function UploadPapers({
                     </>
                   ) : (
                     <>
-                      <Sparkles size={16} /> Run PDF Extraction
+                      <Sparkles size={16} /> Extract PDF via FastAPI
                     </>
                   )}
                 </button>
-                <span className="upload-note">Validates %PDF- signature and parses text blocks</span>
+                <span className="upload-note">Validates %PDF- signature and extracts page-by-page text</span>
               </div>
             </div>
           )}
 
-          {/* Extracted Paper Preview */}
+          {!selectedFile && errorMessage && (
+            <div className="status-banner error" role="alert" style={{ marginTop: 12 }}>
+              <AlertCircle size={16} />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+
+          {duplicateMatches.length > 0 && (
+            <div className="notice-box" role="status" style={{ marginTop: 14 }}>
+              <AlertTriangle size={16} />
+              <span>
+                Possible duplicate found in your Supabase library:{' '}
+                <strong>{duplicateMatches.map(m => m.title).join(', ')}</strong>.
+              </span>
+            </div>
+          )}
+
           {successResult && (
             <div className="extraction-result-card">
               <div className="result-header">
                 <div className="result-header-left">
                   <CheckCircle2 size={18} className="success-icon" />
                   <div>
-                    <h4>Extracted Manuscript Metadata</h4>
+                    <h4>Extracted Manuscript</h4>
                     <p>
                       {successResult.total_pages} Pages • {successResult.full_text.length.toLocaleString()} Characters
                     </p>
                   </div>
                 </div>
-                {successResult.isDemoExtraction ? (
-                  <span className="sample-tag">DEMO EXTRACTION (BACKEND OFFLINE)</span>
-                ) : (
-                  <span className="status-pill green">FastAPI / PyMuPDF Verified</span>
-                )}
+                <span className="status-pill green">FastAPI / PyMuPDF</span>
               </div>
-
-              {successResult.isDemoExtraction && (
-                <div className="notice-box">
-                  <AlertCircle size={16} />
-                  <span>
-                    Note: The local FastAPI server on port 8000 was unreachable, so sample extraction was used for prototype preview.
-                    Start the FastAPI backend with <code>python main.py</code> to run live PyMuPDF extraction.
-                  </span>
-                </div>
-              )}
 
               <div className="tab-pills">
                 <button
@@ -313,19 +412,13 @@ export default function UploadPapers({
                   </div>
                   <div className="meta-row">
                     <b>Subject / Field</b>
-                    <span>{successResult.metadata?.subject || 'Computer Science / AI'}</span>
-                  </div>
-                  <div className="meta-row">
-                    <b>PDF Producer</b>
-                    <span>{successResult.metadata?.creator || 'Academic Typesetting System'}</span>
+                    <span>{successResult.metadata?.subject || 'Not declared in PDF metadata'}</span>
                   </div>
                 </div>
               ) : (
                 <div className="text-preview-box">
                   <pre>
-                    {successResult.pages && successResult.pages[0]
-                      ? successResult.pages[0].text
-                      : successResult.full_text.slice(0, 1000) + '...'}
+                    {successResult.pages?.[0]?.text || successResult.full_text.slice(0, 1500)}
                   </pre>
                 </div>
               )}
@@ -333,40 +426,54 @@ export default function UploadPapers({
               <div className="result-cta-strip">
                 <button
                   className="btn primary"
-                  onClick={() => onOpenAnalysis?.(successResult)}
+                  disabled={analyzingAndSaving || savingPaper}
+                  onClick={handleAnalyzeAndSave}
                 >
-                  <Sparkles size={16} /> Proceed to AI Paper Analysis <ArrowRight size={15} />
+                  {analyzingAndSaving ? (
+                    <>
+                      <LoaderCircle size={15} className="spin" /> Analyzing with Gemini...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={15} /> {authUser ? 'Run Gemini Analysis & Save' : 'Run Gemini Analysis'} <ArrowRight size={14} />
+                    </>
+                  )}
                 </button>
                 <button
                   className="btn secondary"
-                  onClick={() => onSaveUpload?.(successResult)}
+                  disabled={savingPaper || analyzingAndSaving || Boolean(successResult.paperId)}
+                  onClick={handleSaveToSupabase}
                 >
-                  <Bookmark size={15} /> Save to My Library
+                  {savingPaper ? <LoaderCircle size={15} className="spin" /> : <Bookmark size={15} />}
+                  {successResult.paperId ? 'Saved in Supabase' : 'Save Paper to Library'}
                 </button>
               </div>
             </div>
           )}
         </div>
 
-        {/* Right Column: Upload History / Queue */}
         <div className="upload-column-side">
           <div className="panel side-history-panel">
             <div className="panel-title">
               <div>
-                <h3>Uploaded Papers ({recentUploads.length})</h3>
-                <p>Extracted manuscripts stored in browser</p>
+                <h3>Extracted in Session ({sessionUploads.length})</h3>
+                <p>Active PDF extractions ready for Gemini analysis</p>
               </div>
             </div>
 
-            {recentUploads.length === 0 ? (
+            {sessionUploads.length === 0 ? (
               <div className="empty-subtle">
                 <FileText size={24} />
-                <p>No papers uploaded yet.</p>
-                <span>Upload a PDF to view its extracted text and run AI analysis.</span>
+                <p>No PDFs extracted in this session yet.</p>
+                <span>
+                  {authUser
+                    ? `You have ${userPapers.length} saved paper(s) in Supabase.`
+                    : 'Upload a PDF to extract text and run AI analysis.'}
+                </span>
               </div>
             ) : (
               <div className="history-items">
-                {recentUploads.map((item) => (
+                {sessionUploads.map((item) => (
                   <div className="history-card" key={item.id}>
                     <div className="history-card-top">
                       <div className="history-icon"><FileText size={16} /></div>
@@ -374,16 +481,9 @@ export default function UploadPapers({
                         <b>{item.metadata?.title || item.clientFilename || item.filename}</b>
                         <span>
                           {item.total_pages ? `${item.total_pages} pages • ` : ''}
-                          {new Date(item.createdAt).toLocaleDateString()}
+                          {new Date(item.createdAt).toLocaleTimeString()}
                         </span>
                       </div>
-                      <button
-                        className="icon-btn delete-btn"
-                        onClick={() => onDeleteUpload?.(item.id)}
-                        title="Delete record"
-                      >
-                        <Trash2 size={14} />
-                      </button>
                     </div>
 
                     <div className="history-card-actions">
@@ -391,16 +491,16 @@ export default function UploadPapers({
                         className="btn secondary small-btn"
                         onClick={() => onOpenAnalysis?.(item)}
                       >
-                        <Sparkles size={13} /> Analyze
+                        <Sparkles size={13} /> Open in Analysis
                       </button>
                       <button
                         className="btn secondary small-btn"
                         onClick={() => {
                           setSuccessResult(item)
-                          setSelectedFile({ name: item.filename, size: item.fileSize || 102400 })
+                          setPreviewTab('text')
                         }}
                       >
-                        <Eye size={13} /> View Text
+                        <Eye size={13} /> Preview Text
                       </button>
                     </div>
                   </div>

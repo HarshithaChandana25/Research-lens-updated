@@ -1,82 +1,82 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import {
   StickyNote,
   Highlighter,
   Plus,
   Trash2,
-  Edit3,
-  Bookmark,
   Search,
-  Tag,
   Download,
-  Check,
-  FileText,
-  Calendar,
   Sparkles,
   BookOpen,
+  LoaderCircle,
 } from 'lucide-react'
 import { downloadFile } from '../utils/exportUtils'
 
 export default function ResearchNotes({
+  authUser = null,
   notes = [],
   highlights = [],
-  papers = [],
-  onSaveNote,
+  userPapers = [],
+  onCreateNote,
   onDeleteNote,
   onSaveHighlight,
   onDeleteHighlight,
+  onOpenAuth,
   onToast,
   onOpenPaper,
 }) {
-  const [activeTab, setActiveTab] = useState('notes') // 'notes' | 'highlights'
+  const [activeTab, setActiveTab] = useState('notes')
   const [search, setSearch] = useState('')
   const [isCreatingNote, setIsCreatingNote] = useState(false)
   const [isCreatingHighlight, setIsCreatingHighlight] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
 
-  // New Note Form State
   const [noteTitle, setNoteTitle] = useState('')
-  const [notePaperId, setNotePaperId] = useState(papers[0]?.id || 1)
+  const [notePaperId, setNotePaperId] = useState('')
   const [noteContent, setNoteContent] = useState('')
-  const [noteTags, setNoteTags] = useState('Architecture, Scaling')
 
-  // New Highlight Form State
   const [hlQuote, setHlQuote] = useState('')
-  const [hlPaperId, setHlPaperId] = useState(papers[0]?.id || 1)
+  const [hlPaperId, setHlPaperId] = useState('')
   const [hlPage, setHlPage] = useState(1)
   const [hlComment, setHlComment] = useState('')
   const [hlTag, setHlTag] = useState('Key Finding')
 
-  const handleCreateNoteSubmit = (e) => {
+  useEffect(() => {
+    if (userPapers.length > 0 && !notePaperId) setNotePaperId(userPapers[0].id)
+    if (userPapers.length > 0 && !hlPaperId) setHlPaperId(userPapers[0].id)
+  }, [userPapers, notePaperId, hlPaperId])
+
+  const handleCreateNoteSubmit = async (e) => {
     e.preventDefault()
-    if (!noteTitle.trim() || !noteContent.trim()) return
+    if (!noteTitle.trim() || !noteContent.trim() || !notePaperId || submitting) return
 
-    const matchedPaper = papers.find(p => p.id === Number(notePaperId))
-    const newNote = {
-      id: `note-${Date.now()}`,
-      title: noteTitle.trim(),
-      paperId: Number(notePaperId),
-      paperTitle: matchedPaper ? matchedPaper.title : 'General Research Thought',
-      content: noteContent.trim(),
-      tags: noteTags.split(',').map(t => t.trim()).filter(Boolean),
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+    setSubmitting(true)
+    setError('')
+    try {
+      await onCreateNote?.({
+        paperId: notePaperId,
+        noteTitle: noteTitle.trim(),
+        noteContent: noteContent.trim(),
+      })
+      setNoteTitle('')
+      setNoteContent('')
+      setIsCreatingNote(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save note.')
+    } finally {
+      setSubmitting(false)
     }
-
-    onSaveNote?.(newNote)
-    setNoteTitle('')
-    setNoteContent('')
-    setIsCreatingNote(false)
-    onToast?.(`Note "${newNote.title}" saved.`)
   }
 
   const handleCreateHighlightSubmit = (e) => {
     e.preventDefault()
     if (!hlQuote.trim()) return
 
-    const matchedPaper = papers.find(p => p.id === Number(hlPaperId))
+    const matchedPaper = userPapers.find(p => p.id === hlPaperId)
     const newHl = {
       id: `hl-${Date.now()}`,
-      paperId: Number(hlPaperId),
+      paperId: hlPaperId,
       paperTitle: matchedPaper ? matchedPaper.title : 'Research Paper',
       quote: hlQuote.trim(),
       page: Number(hlPage) || 1,
@@ -89,25 +89,30 @@ export default function ResearchNotes({
     setHlQuote('')
     setHlComment('')
     setIsCreatingHighlight(false)
-    onToast?.('Smart highlight saved.')
+    onToast?.('Highlight saved in browser storage.')
   }
 
   const filteredNotes = notes.filter(n => {
-    return (n.title + ' ' + n.content + ' ' + (n.paperTitle || '') + ' ' + (n.tags ? n.tags.join(' ') : '')).toLowerCase().includes(search.toLowerCase())
+    const paper = userPapers.find(p => p.id === n.paper_id)
+    return `${n.note_title || ''} ${n.note_content || ''} ${paper?.title || ''}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
   })
 
-  const filteredHighlights = highlights.filter(h => {
-    return (h.quote + ' ' + h.comment + ' ' + (h.paperTitle || '') + ' ' + (h.tag || '')).toLowerCase().includes(search.toLowerCase())
-  })
+  const filteredHighlights = highlights.filter(h =>
+    `${h.quote} ${h.comment} ${h.paperTitle || ''} ${h.tag || ''}`
+      .toLowerCase()
+      .includes(search.toLowerCase()),
+  )
 
   const handleExportNotes = () => {
     let md = `# ResearchLens Persistent Research Notes\n\n`
     notes.forEach(n => {
-      md += `## ${n.title}\n`
-      md += `**Linked Paper:** ${n.paperTitle}\n`
-      md += `**Tags:** ${(n.tags || []).join(', ')}\n`
-      md += `**Date:** ${new Date(n.createdAt).toLocaleDateString()}\n\n`
-      md += `${n.content}\n\n---\n\n`
+      const paper = userPapers.find(p => p.id === n.paper_id)
+      md += `## ${n.note_title}\n`
+      md += `**Paper:** ${paper?.title || n.paper_id}\n`
+      md += `**Date:** ${n.created_at ? new Date(n.created_at).toLocaleDateString() : 'Saved'}\n\n`
+      md += `${n.note_content}\n\n---\n\n`
     })
     downloadFile(md, `researchlens-notes-${Date.now()}.md`, 'text/markdown')
     onToast?.('Research notes exported as Markdown.')
@@ -115,47 +120,53 @@ export default function ResearchNotes({
 
   return (
     <div className="notes-page">
-      {/* Intro Header */}
       <div className="page-intro-box">
         <div className="intro-content">
-          <div className="eyebrow"><StickyNote size={14} /> SCHOLARLY ANNOTATIONS & EXCERPTS</div>
-          <h2>Research Notes & Smart Highlights</h2>
+          <div className="eyebrow"><StickyNote size={14} /> SUPABASE NOTES & BROWSER HIGHLIGHTS</div>
+          <h2>Research Notes</h2>
           <p>
-            Capture observations, mathematical equations, and methodological critiques linked to specific publications.
-            Preserve high-signal quotes with precise page numbers.
+            Save persistent research notes linked to your Supabase papers via <code>/api/notes/</code>.
           </p>
         </div>
 
         <div className="notes-actions">
-          <button className="btn secondary" onClick={handleExportNotes}>
+          <button className="btn secondary" disabled={notes.length === 0} onClick={handleExportNotes}>
             <Download size={15} /> Export Notes .md
           </button>
           {activeTab === 'notes' ? (
-            <button className="btn primary" onClick={() => setIsCreatingNote(true)}>
+            <button
+              className="btn primary"
+              onClick={() => {
+                if (!authUser) {
+                  onOpenAuth?.('login')
+                  return
+                }
+                setIsCreatingNote(true)
+              }}
+            >
               <Plus size={15} /> New Research Note
             </button>
           ) : (
             <button className="btn primary" onClick={() => setIsCreatingHighlight(true)}>
-              <Plus size={15} /> Add Smart Highlight
+              <Plus size={15} /> Add Highlight
             </button>
           )}
         </div>
       </div>
 
-      {/* Tabs & Search Strip */}
       <div className="notes-nav-bar">
         <div className="tab-buttons">
           <button
             className={`analysis-tab-btn ${activeTab === 'notes' ? 'active' : ''}`}
             onClick={() => setActiveTab('notes')}
           >
-            <StickyNote size={15} /> Research Notes ({notes.length})
+            <StickyNote size={15} /> Supabase Notes ({notes.length})
           </button>
           <button
             className={`analysis-tab-btn ${activeTab === 'highlights' ? 'active' : ''}`}
             onClick={() => setActiveTab('highlights')}
           >
-            <Highlighter size={15} /> Smart Highlights ({highlights.length})
+            <Highlighter size={15} /> Local Highlights ({highlights.length})
           </button>
         </div>
 
@@ -169,98 +180,81 @@ export default function ResearchNotes({
         </div>
       </div>
 
-      {/* CREATE NEW NOTE MODAL / CARD */}
+      {error && (
+        <div className="status-banner error" role="alert" style={{ marginBottom: 14 }}>
+          <span>{error}</span>
+        </div>
+      )}
+
       {isCreatingNote && (
         <form className="create-note-card" onSubmit={handleCreateNoteSubmit}>
           <div className="card-form-header">
-            <h4><StickyNote size={16} /> New Research Note</h4>
-            <button
-              type="button"
-              className="icon-btn small"
-              onClick={() => setIsCreatingNote(false)}
-            >
-              ×
-            </button>
+            <h4><StickyNote size={16} /> New Supabase Research Note</h4>
+            <button type="button" className="icon-btn small" onClick={() => setIsCreatingNote(false)}>×</button>
           </div>
 
-          <div className="form-group">
-            <label>Note Title:</label>
-            <input
-              placeholder="e.g. KV Cache Memory Scaling Bounds"
-              value={noteTitle}
-              onChange={(e) => setNoteTitle(e.target.value)}
-              required
-            />
-          </div>
+          {userPapers.length === 0 ? (
+            <p className="pdf-status warning">
+              Save at least one paper in your Supabase library before attaching a note.
+            </p>
+          ) : (
+            <>
+              <div className="form-group">
+                <label>Note Title:</label>
+                <input
+                  placeholder="e.g. Hyperparameter sensitivity observations"
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                  required
+                />
+              </div>
 
-          <div className="form-row-2">
-            <div className="form-group">
-              <label>Linked Research Paper:</label>
-              <select
-                value={notePaperId}
-                onChange={(e) => setNotePaperId(e.target.value)}
-              >
-                {papers.map(p => (
-                  <option key={p.id} value={p.id}>{p.title}</option>
-                ))}
-              </select>
-            </div>
+              <div className="form-group">
+                <label>Linked Supabase Paper:</label>
+                <select value={notePaperId} onChange={(e) => setNotePaperId(e.target.value)} required>
+                  {userPapers.map(p => (
+                    <option key={p.id} value={p.id}>{p.title}</option>
+                  ))}
+                </select>
+              </div>
 
-            <div className="form-group">
-              <label>Tags (comma separated):</label>
-              <input
-                placeholder="Architecture, Scaling, Efficiency"
-                value={noteTags}
-                onChange={(e) => setNoteTags(e.target.value)}
-              />
-            </div>
-          </div>
+              <div className="form-group">
+                <label>Content:</label>
+                <textarea
+                  rows={4}
+                  placeholder="Write your research observations..."
+                  value={noteContent}
+                  onChange={(e) => setNoteContent(e.target.value)}
+                  required
+                />
+              </div>
 
-          <div className="form-group">
-            <label>Content (Markdown supported):</label>
-            <textarea
-              rows={4}
-              placeholder="Write your research observations, mathematical observations, and notes here..."
-              value={noteContent}
-              onChange={(e) => setNoteContent(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="form-actions-right">
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => setIsCreatingNote(false)}
-            >
-              Cancel
-            </button>
-            <button type="submit" className="btn primary">
-              Save Research Note
-            </button>
-          </div>
+              <div className="form-actions-right">
+                <button type="button" className="btn secondary" onClick={() => setIsCreatingNote(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn primary" disabled={submitting}>
+                  {submitting && <LoaderCircle size={14} className="spin" />}
+                  Save Note to Supabase
+                </button>
+              </div>
+            </>
+          )}
         </form>
       )}
 
-      {/* CREATE NEW HIGHLIGHT FORM */}
       {isCreatingHighlight && (
         <form className="create-note-card" onSubmit={handleCreateHighlightSubmit}>
           <div className="card-form-header">
-            <h4><Highlighter size={16} /> Add Smart Highlight</h4>
-            <button
-              type="button"
-              className="icon-btn small"
-              onClick={() => setIsCreatingHighlight(false)}
-            >
-              ×
-            </button>
+            <h4><Highlighter size={16} /> Add Browser Highlight</h4>
+            <button type="button" className="icon-btn small" onClick={() => setIsCreatingHighlight(false)}>×</button>
           </div>
 
           <div className="form-group">
             <label>Passage / Quote:</label>
             <textarea
               rows={3}
-              placeholder="Paste exact excerpt from paper manuscript..."
+              placeholder="Paste exact excerpt from paper..."
               value={hlQuote}
               onChange={(e) => setHlQuote(e.target.value)}
               required
@@ -270,131 +264,106 @@ export default function ResearchNotes({
           <div className="form-row-3">
             <div className="form-group">
               <label>Source Paper:</label>
-              <select
-                value={hlPaperId}
-                onChange={(e) => setHlPaperId(e.target.value)}
-              >
-                {papers.map(p => (
+              <select value={hlPaperId} onChange={(e) => setHlPaperId(e.target.value)}>
+                <option value="">General Paper</option>
+                {userPapers.map(p => (
                   <option key={p.id} value={p.id}>{p.title}</option>
                 ))}
               </select>
             </div>
-
             <div className="form-group">
               <label>Page Number:</label>
-              <input
-                type="number"
-                min={1}
-                value={hlPage}
-                onChange={(e) => setHlPage(e.target.value)}
-              />
+              <input type="number" min={1} value={hlPage} onChange={(e) => setHlPage(e.target.value)} />
             </div>
-
             <div className="form-group">
-              <label>Highlight Tag:</label>
-              <input
-                placeholder="Efficiency / Architecture"
-                value={hlTag}
-                onChange={(e) => setHlTag(e.target.value)}
-              />
+              <label>Tag:</label>
+              <input value={hlTag} onChange={(e) => setHlTag(e.target.value)} />
             </div>
           </div>
 
           <div className="form-group">
-            <label>Comment / Critique (Optional):</label>
-            <input
-              placeholder="Why this quote is significant..."
-              value={hlComment}
-              onChange={(e) => setHlComment(e.target.value)}
-            />
+            <label>Comment (Optional):</label>
+            <input value={hlComment} onChange={(e) => setHlComment(e.target.value)} />
           </div>
 
           <div className="form-actions-right">
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => setIsCreatingHighlight(false)}
-            >
+            <button type="button" className="btn secondary" onClick={() => setIsCreatingHighlight(false)}>
               Cancel
             </button>
-            <button type="submit" className="btn primary">
-              Save Highlight
-            </button>
+            <button type="submit" className="btn primary">Save Highlight</button>
           </div>
         </form>
       )}
 
-      {/* TAB CONTENT: RESEARCH NOTES */}
       {activeTab === 'notes' && (
-        <div className="notes-list-grid">
-          {filteredNotes.length === 0 ? (
-            <div className="empty-panel">
-              <StickyNote size={34} />
-              <h3>No Research Notes Found</h3>
-              <p>Add observations, insights, or hypotheses linked to publications.</p>
-              <button className="btn primary" onClick={() => setIsCreatingNote(true)}>
-                <Plus size={15} /> Create Note
-              </button>
-            </div>
-          ) : (
-            filteredNotes.map(note => {
-              const match = papers.find(p => p.id === note.paperId)
+        !authUser ? (
+          <div className="empty-panel">
+            <StickyNote size={34} />
+            <h3>Sign In to Manage Supabase Notes</h3>
+            <p>Research notes are stored securely per authenticated user.</p>
+            <button className="btn primary" onClick={onOpenAuth}>Sign In / Register</button>
+          </div>
+        ) : (
+          <div className="notes-list-grid">
+            {filteredNotes.length === 0 ? (
+              <div className="empty-panel">
+                <StickyNote size={34} />
+                <h3>No Research Notes Yet</h3>
+                <p>Create a note linked to one of your saved papers.</p>
+                <button className="btn primary" onClick={() => setIsCreatingNote(true)}>
+                  <Plus size={15} /> Create Note
+                </button>
+              </div>
+            ) : (
+              filteredNotes.map(note => {
+                const match = userPapers.find(p => p.id === note.paper_id)
+                return (
+                  <div className="note-card" key={note.id}>
+                    <div className="note-card-top">
+                      <div className="note-meta-left">
+                        <span className="linked-paper-pill">
+                          <BookOpen size={12} /> {match?.title || note.paper_id}
+                        </span>
+                        {note.created_at && (
+                          <small className="note-date">{new Date(note.created_at).toLocaleDateString()}</small>
+                        )}
+                      </div>
 
-              return (
-                <div className="note-card" key={note.id}>
-                  <div className="note-card-top">
-                    <div className="note-meta-left">
-                      <span className="linked-paper-pill">
-                        <BookOpen size={12} /> {note.paperTitle}
-                      </span>
-                      <small className="note-date">
-                        {new Date(note.createdAt).toLocaleDateString()}
-                      </small>
-                    </div>
-
-                    <button
-                      className="icon-btn delete-btn"
-                      onClick={() => onDeleteNote?.(note.id)}
-                      title="Delete note"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-
-                  <h4>{note.title}</h4>
-                  <p className="note-content-body">{note.content}</p>
-
-                  <div className="note-card-footer">
-                    <div className="tag-row">
-                      {(note.tags || []).map(t => (
-                        <span className="mini-tag" key={t}>{t}</span>
-                      ))}
-                    </div>
-
-                    {match && (
                       <button
-                        className="text-link-subtle"
-                        onClick={() => onOpenPaper(match)}
+                        className="icon-btn delete-btn"
+                        onClick={() => onDeleteNote?.(note.id).catch(e => setError(e.message))}
+                        title="Delete note"
                       >
-                        Inspect Paper <Sparkles size={12} />
+                        <Trash2 size={15} />
                       </button>
-                    )}
+                    </div>
+
+                    <h4>{note.note_title}</h4>
+                    <p className="note-content-body">{note.note_content}</p>
+
+                    <div className="note-card-footer">
+                      <span className="mini-tag">Supabase</span>
+                      {match && (
+                        <button className="text-link-subtle" onClick={() => onOpenPaper(match)}>
+                          Open Paper <Sparkles size={12} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              )
-            })
-          )}
-        </div>
+                )
+              })
+            )}
+          </div>
+        )
       )}
 
-      {/* TAB CONTENT: SMART HIGHLIGHTS */}
       {activeTab === 'highlights' && (
         <div className="highlights-list-grid">
           {filteredHighlights.length === 0 ? (
             <div className="empty-panel">
               <Highlighter size={34} />
-              <h3>No Smart Highlights Yet</h3>
-              <p>Save verbatim quotes from papers with page numbers and tags.</p>
+              <h3>No Browser Highlights</h3>
+              <p>Browser-local passage excerpts can be stored here for quick reference.</p>
               <button className="btn primary" onClick={() => setIsCreatingHighlight(true)}>
                 <Plus size={15} /> Add Highlight
               </button>
@@ -416,14 +385,10 @@ export default function ResearchNotes({
                     <Trash2 size={15} />
                   </button>
                 </div>
-
-                <blockquote className="highlight-quote">
-                  "{hl.quote}"
-                </blockquote>
-
+                <blockquote className="highlight-quote">"{hl.quote}"</blockquote>
                 {hl.comment && (
                   <div className="highlight-comment">
-                    <b>Scholarly Note:</b>
+                    <b>Note:</b>
                     <p>{hl.comment}</p>
                   </div>
                 )}

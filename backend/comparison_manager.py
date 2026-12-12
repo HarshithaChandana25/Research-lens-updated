@@ -1,88 +1,89 @@
-from paper_manager import supabase
+from typing import Any
+
+from paper_manager import ensure_user_owns_paper
+from supabase_client import (
+    DatabaseOperationError,
+    ResourceNotFoundError,
+    create_supabase_client,
+    extract_response_data,
+)
+
+
+def _client(client: Any = None):
+    return client if client is not None else create_supabase_client()
 
 
 def save_comparison(
-    user_id,
-    paper1_id,
-    paper2_id,
-    comparison_result,
-    similarities,
-    differences,
-    missing_information
-):
+    user_id: str,
+    paper1_id: str,
+    paper2_id: str,
+    comparison_result: dict[str, Any] | str,
+    similarities: str,
+    differences: str,
+    missing_information: str,
+    client: Any = None,
+) -> dict[str, Any]:
+    if paper1_id == paper2_id:
+        raise ValueError("Cannot compare a paper with itself.")
+
+    sb = _client(client)
+    ensure_user_owns_paper(user_id, paper1_id, client=sb)
+    ensure_user_owns_paper(user_id, paper2_id, client=sb)
+
+    data = {
+        "user_id": user_id,
+        "paper1_id": paper1_id,
+        "paper2_id": paper2_id,
+        "comparison_result": comparison_result,
+        "similarities": similarities,
+        "differences": differences,
+        "missing_information": missing_information,
+    }
     try:
-        data = {
-            "user_id": user_id,
-            "paper1_id": paper1_id,
-            "paper2_id": paper2_id,
-            "comparison_result": comparison_result,
-            "similarities": similarities,
-            "differences": differences,
-            "missing_information": missing_information
-        }
-
-        response = supabase.table("comparisons").insert(data).execute()
-
-        print("\nPaper comparison saved successfully!")
-        return response.data
-
+        response = sb.table("comparisons").insert(data).execute()
     except Exception as error:
-        print("\nUnable to save paper comparison:")
-        print(error)
-        return None
+        raise DatabaseOperationError("Unable to save paper comparison.") from error
 
-def view_comparisons(user_id):
+    rows = extract_response_data(response)
+    if not rows:
+        raise DatabaseOperationError("Comparison insert did not return a record.")
+    return rows[0]
+
+
+def view_comparisons(user_id: str, client: Any = None) -> list[dict[str, Any]]:
+    sb = _client(client)
     try:
         response = (
-            supabase.table("comparisons")
+            sb.table("comparisons")
             .select("*")
             .eq("user_id", user_id)
             .order("created_at", desc=True)
             .execute()
         )
-
-        print("\n===== SAVED PAPER COMPARISONS =====")
-
-        if not response.data:
-            print("No comparisons found.")
-            return []
-
-        for comparison in response.data:
-            print("\nComparison ID:", comparison["id"])
-            print("Paper 1 ID:", comparison["paper1_id"])
-            print("Paper 2 ID:", comparison["paper2_id"])
-            print("Comparison Result:", comparison["comparison_result"])
-            print("Similarities:", comparison["similarities"])
-            print("Differences:", comparison["differences"])
-            print("Missing Information:", comparison["missing_information"])
-            print("Created At:", comparison["created_at"])
-            print("--------------------------------")
-
-        return response.data
-
     except Exception as error:
-        print("\nUnable to view comparisons:")
-        print(error)
-        return None
+        raise DatabaseOperationError("Unable to view comparisons.") from error
 
-def delete_comparison(user_id, comparison_id):
+    return extract_response_data(response)
+
+
+def delete_comparison(
+    user_id: str,
+    comparison_id: str,
+    client: Any = None,
+) -> dict[str, Any]:
+    sb = _client(client)
     try:
         response = (
-            supabase.table("comparisons")
+            sb.table("comparisons")
             .delete()
             .eq("user_id", user_id)
             .eq("id", comparison_id)
             .execute()
         )
-
-        if response.data:
-            print("\nPaper comparison deleted successfully!")
-        else:
-            print("\nNo matching comparison found.")
-
-        return response.data
-
     except Exception as error:
-        print("\nUnable to delete comparison:")
-        print(error)
-        return None
+        raise DatabaseOperationError("Unable to delete comparison.") from error
+
+    rows = extract_response_data(response)
+    if not rows:
+        raise ResourceNotFoundError(f"Comparison '{comparison_id}' was not found.")
+    return rows[0]

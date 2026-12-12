@@ -19,7 +19,8 @@ import {
   Settings,
   ChevronRight,
   Sparkles,
-  ArrowUpRight,
+  LogIn,
+  LogOut,
   X,
 } from 'lucide-react'
 
@@ -62,13 +63,26 @@ export const NAVIGATION_STRUCTURE = [
   },
 ]
 
+function getUserInitials(user) {
+  if (!user) return 'G'
+  const source = user.full_name || user.email || 'U'
+  return source
+    .split(/[\s@._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(part => part[0].toUpperCase())
+    .join('')
+}
+
 export default function Sidebar({
   currentPage,
   onNavigate,
   mobileOpen,
   onCloseMobile,
   counts = {},
-  onToast,
+  authUser = null,
+  onOpenAuth,
+  onLogout,
 }) {
   return (
     <>
@@ -102,7 +116,7 @@ export default function Sidebar({
           <div className="avatar">RL</div>
           <div>
             <b>Research Workspace</b>
-            <small>Academic Intelligence</small>
+            <small>{authUser ? 'Supabase Synced' : 'Guest Session'}</small>
           </div>
           <ChevronRight size={15} />
         </div>
@@ -140,27 +154,54 @@ export default function Sidebar({
             <div className="spark">
               <Sparkles size={16} />
             </div>
-            <b>Make Every Paper Count.</b>
-            <p>Full-text PDF extraction, Gemini analysis & reproducibility verification.</p>
-            <button onClick={() => onToast?.('ResearchLens Academic Intelligence Suite is active.')}>
-              Active workspace <ArrowUpRight size={14} />
-            </button>
+            <b>{authUser ? 'Cloud Library Active' : 'Sign In for Sync'}</b>
+            <p>
+              {authUser
+                ? 'Papers, Gemini analyses, collections, and notes are persisted to Supabase.'
+                : 'Sign in with your Supabase account to persist papers, analyses, and notes.'}
+            </p>
+            {authUser ? (
+              <button onClick={() => onNavigate('Upload Papers')}>
+                Upload & Analyze <ChevronRight size={14} />
+              </button>
+            ) : (
+              <button onClick={() => onOpenAuth?.('login')}>
+                Sign In / Register <LogIn size={14} />
+              </button>
+            )}
           </div>
 
           <div className="profile">
-            <div className="avatar profile-avatar">AI</div>
-            <div>
-              <b>Research Scholar</b>
-              <small>Pro Intelligence</small>
+            <div className="avatar profile-avatar">{getUserInitials(authUser)}</div>
+            <div style={{ minWidth: 0 }}>
+              <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {authUser ? (authUser.full_name || authUser.email) : 'Guest User'}
+              </b>
+              <small style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {authUser ? authUser.email : 'Not signed in'}
+              </small>
             </div>
-            <button
-              className="icon-btn"
-              style={{ width: 28, height: 28 }}
-              onClick={() => onNavigate('Settings')}
-              title="Settings"
-            >
-              <Settings size={15} />
-            </button>
+            {authUser ? (
+              <button
+                className="icon-btn"
+                style={{ width: 28, height: 28 }}
+                onClick={onLogout}
+                title="Sign Out"
+                aria-label="Sign Out"
+              >
+                <LogOut size={15} />
+              </button>
+            ) : (
+              <button
+                className="icon-btn"
+                style={{ width: 28, height: 28 }}
+                onClick={() => onOpenAuth?.('login')}
+                title="Sign In"
+                aria-label="Sign In"
+              >
+                <LogIn size={15} />
+              </button>
+            )}
           </div>
         </div>
       </aside>

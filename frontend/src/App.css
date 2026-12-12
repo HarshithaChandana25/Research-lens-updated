@@ -889,3 +889,58 @@
 .empty-panel p { font-size: 11px; color: #94a3b8; margin: 0 0 16px; }
 
 .spin { animation: researchlens-spin 1s linear infinite; }
+
+.status-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 13px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.status-banner.error {
+  background: #2f161b;
+  border: 1px solid #6b2530;
+  color: #fecaca;
+}
+.status-banner.success {
+  background: #12291d;
+  border: 1px solid #1e593d;
+  color: #bbf7d0;
+}
+
+.modal-card.auth-modal {
+  width: 100%;
+  max-width: 440px;
+  background: #131422;
+  border: 1px solid #363352;
+  border-radius: 14px;
+  padding: 22px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+}
+.auth-form .form-group {
+  margin-bottom: 13px;
+}
+.auth-form .form-group label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #cbd5e1;
+  margin-bottom: 6px;
+}
+.auth-form .form-group input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #0c0d16;
+  border: 1px solid #2a2d45;
+  border-radius: 7px;
+  color: #f8fafc;
+  padding: 9px 11px;
+  font-size: 12px;
+}
+.auth-form .form-group input:focus {
+  outline: none;
+  border-color: #8b5cf6;
+}

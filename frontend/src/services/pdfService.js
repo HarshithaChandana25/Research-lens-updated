@@ -1,15 +1,14 @@
 /**
  * ResearchLens PDF Service
- * Handles PDF validation, multipart file upload to /api/pdf/upload,
- * and text extraction response formatting.
+ * Handles client-side PDF validation and multipart upload to FastAPI (/api/pdf/upload).
  */
 
-import { getApiBaseUrl, requestJson } from './api'
+import { requestJson } from './api'
 
 export const MAX_PDF_SIZE_BYTES = 15 * 1024 * 1024 // 15 MB
 
 /**
- * Validate PDF file in browser before sending to server
+ * Validate PDF file in browser before sending to server.
  */
 export async function validatePdfFile(file) {
   if (!file) {
@@ -40,7 +39,7 @@ export async function validatePdfFile(file) {
         error: 'Invalid file signature: This does not appear to be a standard PDF document.',
       }
     }
-  } catch (err) {
+  } catch {
     return { valid: false, error: 'Unable to read the file stream from disk.' }
   }
 
@@ -48,9 +47,9 @@ export async function validatePdfFile(file) {
 }
 
 /**
- * Upload and extract text via FastAPI backend (PyMuPDF)
+ * Upload and extract text via FastAPI backend (PyMuPDF).
  */
-export async function uploadPdfForExtraction(file, onProgress) {
+export async function uploadPdfForExtraction(file) {
   const validation = await validatePdfFile(file)
   if (!validation.valid) {
     throw new Error(validation.error)
@@ -59,66 +58,30 @@ export async function uploadPdfForExtraction(file, onProgress) {
   const formData = new FormData()
   formData.append('file', file)
 
-  try {
-    const result = await requestJson('/api/pdf/upload', {
+  const result = await requestJson(
+    '/api/pdf/upload',
+    {
       method: 'POST',
       body: formData,
-    }, 60000, 'PDF extraction timed out after 60 seconds.')
+      auth: false,
+    },
+    60000,
+    'PDF extraction timed out after 60 seconds.',
+  )
 
-    return {
-      success: true,
-      filename: result.filename || file.name,
-      clientFilename: file.name,
-      fileSize: file.size,
-      total_pages: result.total_pages || (result.pages ? result.pages.length : 1),
-      metadata: result.metadata || {},
-      full_text: result.full_text || '',
-      pages: result.pages || [],
-      extractedAt: new Date().toISOString(),
-      isDemoExtraction: false,
-    }
-  } catch (backendError) {
-    // If backend is offline, we allow client-side demo extraction ONLY if user explicitly allows demo fallback
-    // Or we throw clear error with option to inspect sample paper extraction.
-    throw backendError
+  if (typeof result?.full_text !== 'string' || !Array.isArray(result.pages)) {
+    throw new Error('The PDF upload response must include full_text and pages.')
   }
-}
-
-/**
- * Generate simulated demo extraction for offline evaluation with clear demo flags
- */
-export function generateDemoExtraction(file) {
-  const mockPages = [
-    {
-      page_number: 1,
-      text: `${file.name.replace('.pdf', '')}\n\nAbstract\nThis research presents an empirical evaluation of model representations and reproducibility across standard benchmark datasets. We introduce novel architectural layers and investigate gradient dynamics.\n\n1. Introduction\nDeep learning pipelines often struggle with generalization across shifting domains. We formulate the problem and specify experimental baselines.`,
-    },
-    {
-      page_number: 2,
-      text: `2. Methodology & Architecture\nWe deploy an attention-based encoder with residual skip connections. The optimizer used is AdamW (lr=5e-5, weight_decay=0.01).\n\n3. Datasets\nEvaluated on GLUE benchmark, ImageNet-1K, and synthetic ablation sets. Random seed was fixed at 42.`,
-    },
-    {
-      page_number: 3,
-      text: `4. Experimental Results & Limitations\nOur approach yields a 4.2% accuracy lift over the nearest baseline while reducing latency by 18%. Limitations include hardware dependency on 8x NVIDIA A100 GPUs and lack of long-context testing.\n\n5. Conclusion & Future Work\nFuture investigations will address multimodal extensions and quantization for edge deployment.`,
-    },
-  ]
 
   return {
     success: true,
-    filename: file.name,
+    filename: result.filename || file.name,
     clientFilename: file.name,
     fileSize: file.size,
-    total_pages: 3,
-    metadata: {
-      title: file.name.replace('.pdf', '').replace(/[-_]/g, ' '),
-      author: 'Author (Extracted from file metadata)',
-      subject: 'Computer Science - Artificial Intelligence',
-      creator: 'Demo PDF Extractor (Offline Prototype)',
-    },
-    full_text: mockPages.map(p => p.text).join('\n\n--- Page Break ---\n\n'),
-    pages: mockPages,
+    total_pages: result.total_pages ?? result.pages.length,
+    metadata: result.metadata || {},
+    full_text: result.full_text,
+    pages: result.pages,
     extractedAt: new Date().toISOString(),
-    isDemoExtraction: true,
-    notice: 'Demo extraction mode: Backend extraction server was unreachable. Text generated for prototype inspection.',
   }
 }

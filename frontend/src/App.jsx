@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import './App.css'
 
 // Layout
 import Sidebar from './components/layout/Sidebar'
 import Topbar from './components/layout/Topbar'
+import AuthModal from './components/AuthModal'
 
 // Pages
 import Dashboard from './pages/Dashboard'
@@ -25,68 +26,165 @@ import Settings from './pages/Settings'
 
 // Data & Services
 import { SAMPLE_PAPERS } from './data/samplePapers'
+import { registerUnauthorizedHandler } from './services/api'
+import { fetchCurrentUser, getCachedSession, logoutUser } from './services/authService'
 import {
-  getStoredSavedIds,
-  saveStoredSavedIds,
-  getStoredUploads,
-  saveStoredUploads,
-  getStoredAnalysisHistory,
-  saveStoredAnalysisHistory,
-  getStoredNotes,
-  saveStoredNotes,
-  getStoredCollections,
-  saveStoredCollections,
+  fetchAnalysisHistory,
+  saveAnalysisRecord,
+  deleteAnalysisRecord,
+} from './services/analysisService'
+import {
+  createPaper,
+  fetchUserPapers,
+  deleteUserPaper,
+  fetchCollections,
+  createCollection,
+  addPaperToCollection,
+  removePaperFromCollection,
+  fetchNotes,
+  createNote,
+  deleteNote,
+  fetchComparisons,
+  createComparison,
+  deleteComparison,
+  fetchRelationships,
+  createRelationship,
+  fetchKnowledgeGraph,
+  fetchResearchTrends,
+  exportPapersCsvFromBackend,
+} from './services/researchService'
+import {
   getStoredHighlights,
   saveStoredHighlights,
   logActivity,
   getRecentActivity,
 } from './services/storageService'
+import { downloadFile } from './utils/exportUtils'
 
 import { CheckCircle2 } from 'lucide-react'
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState('Dashboard')
-  const [papers] = useState(SAMPLE_PAPERS)
-  const [savedIds, setSavedIds] = useState(() => getStoredSavedIds())
-  const [savedUploads, setSavedUploads] = useState(() => getStoredUploads())
-  const [analysisHistory, setAnalysisHistory] = useState(() => getStoredAnalysisHistory())
-  const [notes, setNotes] = useState(() => getStoredNotes())
-  const [collections, setCollections] = useState(() => getStoredCollections())
+  const [samplePapers] = useState(SAMPLE_PAPERS)
+
+  // Auth & User-owned Supabase state
+  const [authUser, setAuthUser] = useState(() => getCachedSession()?.user || null)
+  const [authModalMode, setAuthModalMode] = useState(null) // null | 'login' | 'register'
+  const [syncLoading, setSyncLoading] = useState(false)
+  const [syncError, setSyncError] = useState('')
+
+  const [userPapers, setUserPapers] = useState([])
+  const [sessionUploads, setSessionUploads] = useState([]) // Extracted text in active memory (not persisted in localStorage)
+  const [analysisHistory, setAnalysisHistory] = useState([])
+  const [collections, setCollections] = useState([])
+  const [notes, setNotes] = useState([])
+  const [comparisons, setComparisons] = useState([])
+  const [relationships, setRelationships] = useState([])
+  const [knowledgeGraph, setKnowledgeGraph] = useState(null)
+  const [researchTrends, setResearchTrends] = useState(null)
+
+  // Non-sensitive local UI state
   const [highlights, setHighlights] = useState(() => getStoredHighlights())
   const [recentActivities, setRecentActivities] = useState(() => getRecentActivity())
 
-  const [activePaper, setActivePaper] = useState(SAMPLE_PAPERS[0])
+  const [activePaper, setActivePaper] = useState(null)
   const [activeUpload, setActiveUpload] = useState(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [toastMessage, setToastMessage] = useState('')
+  const toastTimerRef = useRef(null)
 
-  // Sync to storage on state change
-  useEffect(() => {
-    saveStoredSavedIds(savedIds)
-  }, [savedIds])
+  const showToast = useCallback((msg) => {
+    setToastMessage(msg)
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => setToastMessage(''), 3200)
+  }, [])
 
-  useEffect(() => {
-    saveStoredUploads(savedUploads)
-  }, [savedUploads])
+  const clearUserWorkspace = useCallback(() => {
+    setUserPapers([])
+    setSessionUploads([])
+    setAnalysisHistory([])
+    setCollections([])
+    setNotes([])
+    setComparisons([])
+    setRelationships([])
+    setKnowledgeGraph(null)
+    setResearchTrends(null)
+    setActiveUpload(null)
+    setActivePaper(null)
+    setSyncError('')
+  }, [])
 
-  useEffect(() => {
-    saveStoredAnalysisHistory(analysisHistory)
-  }, [analysisHistory])
+  const loadUserWorkspace = useCallback(async () => {
+    setSyncLoading(true)
+    setSyncError('')
+    try {
+      const [
+        papersRes,
+        analysesRes,
+        collectionsRes,
+        notesRes,
+        comparisonsRes,
+        relsRes,
+        graphRes,
+        trendsRes,
+      ] = await Promise.all([
+        fetchUserPapers(),
+        fetchAnalysisHistory(),
+        fetchCollections(),
+        fetchNotes(),
+        fetchComparisons(),
+        fetchRelationships(),
+        fetchKnowledgeGraph(),
+        fetchResearchTrends(),
+      ])
 
-  useEffect(() => {
-    saveStoredNotes(notes)
-  }, [notes])
+      setUserPapers(papersRes?.papers || [])
+      setAnalysisHistory(analysesRes?.analyses || [])
+      setCollections(collectionsRes?.collections || [])
+      setNotes(notesRes?.notes || [])
+      setComparisons(comparisonsRes?.comparisons || [])
+      setRelationships(relsRes?.relationships || [])
+      setKnowledgeGraph(graphRes || null)
+      setResearchTrends(trendsRes || null)
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Unable to load workspace from backend.')
+    } finally {
+      setSyncLoading(false)
+    }
+  }, [])
 
+  // Register global 401 handler for expired/invalid Bearer sessions
   useEffect(() => {
-    saveStoredCollections(collections)
-  }, [collections])
+    registerUnauthorizedHandler((message) => {
+      setAuthUser(null)
+      clearUserWorkspace()
+      showToast(message || 'Session expired. Please sign in again.')
+    })
+    return () => registerUnauthorizedHandler(null)
+  }, [clearUserWorkspace, showToast])
+
+  // Verify cached session on startup
+  useEffect(() => {
+    const cached = getCachedSession()
+    if (!cached) return
+    fetchCurrentUser()
+      .then((user) => {
+        if (user) {
+          setAuthUser(user)
+          loadUserWorkspace()
+        }
+      })
+      .catch(() => {
+        // 401 handler clears session automatically; keep guest mode if backend is offline
+      })
+  }, [loadUserWorkspace])
 
   useEffect(() => {
     saveStoredHighlights(highlights)
   }, [highlights])
 
-  // Close mobile drawer on Escape & Keyboard shortcuts
+  // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') setMobileMenuOpen(false)
@@ -101,90 +199,174 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
-  // Toast notification helper
-  const showToast = (msg) => {
-    setToastMessage(msg)
-    setTimeout(() => setToastMessage(''), 2600)
+  const handleAuthSuccess = (user, message) => {
+    setAuthUser(user)
+    showToast(message || 'Signed in successfully.')
+    loadUserWorkspace()
   }
 
-  // Toggle saving canonical papers
-  const handleToggleSave = (paperId) => {
-    setSavedIds(current => {
-      const isSaved = current.includes(paperId)
-      const updated = isSaved ? current.filter(id => id !== paperId) : [...current, paperId]
-      const paperObj = papers.find(p => p.id === paperId)
-      showToast(isSaved ? 'Removed paper from library.' : 'Saved paper to library.')
-      logActivity(
-        isSaved ? 'Removed bookmark' : 'Saved paper to library',
-        isSaved ? 'Removed from saved repository' : 'Added to personal library',
-        paperObj ? paperObj.title : `Paper #${paperId}`,
-      )
+  const handleLogout = () => {
+    logoutUser()
+    setAuthUser(null)
+    clearUserWorkspace()
+    showToast('Signed out. User data cleared from memory.')
+  }
+
+  const requireAuth = () => {
+    if (authUser) return true
+    setAuthModalMode('login')
+    showToast('Please sign in to save and sync your research data.')
+    return false
+  }
+
+  // Save extracted PDF / paper metadata to Supabase
+  const handleSavePaperToSupabase = async (paperPayload) => {
+    if (!requireAuth()) return null
+    const response = await createPaper(paperPayload)
+    const created = response?.paper
+    if (created) {
+      setUserPapers(prev => [created, ...prev.filter(p => p.id !== created.id)])
+      const [trendsRes, graphRes] = await Promise.all([
+        fetchResearchTrends().catch(() => null),
+        fetchKnowledgeGraph().catch(() => null),
+      ])
+      if (trendsRes) setResearchTrends(trendsRes)
+      if (graphRes) setKnowledgeGraph(graphRes)
+      logActivity('Saved paper', created.title, created.title)
       setRecentActivities(getRecentActivity())
-      return updated
-    })
+    }
+    return created
   }
 
-  // Toggle saving uploaded papers
-  const handleToggleUploadedSave = (uploadRecord) => {
-    setSavedUploads(current => {
-      const exists = current.some(item => item.id === uploadRecord.id)
-      const updated = exists
-        ? current.filter(item => item.id !== uploadRecord.id)
-        : [uploadRecord, ...current]
-      showToast(exists ? 'Removed uploaded manuscript.' : 'Saved upload to library.')
-      logActivity(
-        exists ? 'Deleted upload' : 'Saved PDF upload',
-        uploadRecord.filename,
-        uploadRecord.metadata?.title || uploadRecord.filename,
-      )
-      setRecentActivities(getRecentActivity())
-      return updated
-    })
+  const handleDeleteUserPaper = async (paperId) => {
+    if (!requireAuth()) return
+    await deleteUserPaper(paperId)
+    setUserPapers(prev => prev.filter(p => p.id !== paperId))
+    setNotes(prev => prev.filter(n => n.paper_id !== paperId))
+    const [trendsRes, graphRes] = await Promise.all([
+      fetchResearchTrends().catch(() => null),
+      fetchKnowledgeGraph().catch(() => null),
+    ])
+    if (trendsRes) setResearchTrends(trendsRes)
+    if (graphRes) setKnowledgeGraph(graphRes)
+    showToast('Removed paper from Supabase library.')
   }
 
-  // Analysis completion save
-  const handleSaveAnalysis = (record) => {
-    setAnalysisHistory(current => [record, ...current.filter(item => item.id !== record.id)])
-    logActivity('Analyzed paper', 'Gemini structured analysis completed', record.metadata?.title || record.filename)
+  const handleExportLibraryCsv = async () => {
+    if (!requireAuth()) return
+    const csv = await exportPapersCsvFromBackend()
+    downloadFile(csv, `researchlens-papers-${Date.now()}.csv`, 'text/csv')
+    showToast('Exported papers CSV from backend.')
+  }
+
+  const handleRecordExtractedPdf = (uploadRecord) => {
+    setSessionUploads(prev => [uploadRecord, ...prev.filter(u => u.id !== uploadRecord.id)])
+    logActivity('Extracted PDF', `${uploadRecord.total_pages} pages`, uploadRecord.metadata?.title || uploadRecord.filename)
     setRecentActivities(getRecentActivity())
   }
 
-  const handleDeleteAnalysis = (recordId) => {
-    setAnalysisHistory(current => current.filter(item => item.id !== recordId))
-    showToast('Analysis removed from history.')
+  // Save Gemini analysis to Supabase
+  const handlePersistAnalysis = async (analysis, paperId = null) => {
+    if (!authUser) return null
+    const res = await saveAnalysisRecord(analysis, paperId)
+    const saved = res?.analysis
+    if (saved) {
+      setAnalysisHistory(prev => [saved, ...prev.filter(a => a.id !== saved.id)])
+      logActivity('Saved AI analysis', saved.research_title || 'Gemini Analysis', saved.research_title)
+      setRecentActivities(getRecentActivity())
+    }
+    return saved
   }
 
-  // Open paper directly in AI analysis
-  const handleOpenPaper = (paper) => {
-    setActivePaper(paper)
-    setActiveUpload(null)
-    setCurrentPage('AI Paper Analysis')
+  const handleDeleteAnalysis = async (analysisId) => {
+    if (!requireAuth()) return
+    await deleteAnalysisRecord(analysisId)
+    setAnalysisHistory(prev => prev.filter(a => a.id !== analysisId))
+    showToast('Deleted analysis record from Supabase.')
   }
 
-  // Open upload in AI analysis
-  const handleOpenUpload = (upload) => {
-    setActiveUpload(upload)
-    setActivePaper(null)
-    setCurrentPage('AI Paper Analysis')
+  // Collections
+  const handleCreateCollection = async (name, description = '') => {
+    if (!requireAuth()) return null
+    const res = await createCollection(name, description)
+    if (res?.collection) {
+      setCollections(prev => [res.collection, ...prev])
+      showToast(`Created collection "${res.collection.collection_name}".`)
+      return res.collection
+    }
+    return null
   }
 
-  // Notes actions
-  const handleSaveNote = (note) => {
-    setNotes(prev => [note, ...prev.filter(n => n.id !== note.id)])
-    logActivity('Created research note', note.title, note.paperTitle)
-    setRecentActivities(getRecentActivity())
+  const handleAddPaperToCollection = async (collectionId, paperId) => {
+    if (!requireAuth()) return null
+    const res = await addPaperToCollection(collectionId, paperId)
+    showToast('Added paper to collection.')
+    return res
   }
 
-  const handleDeleteNote = (noteId) => {
+  const handleRemovePaperFromCollection = async (collectionId, paperId) => {
+    if (!requireAuth()) return
+    await removePaperFromCollection(collectionId, paperId)
+    showToast('Removed paper from collection.')
+  }
+
+  // Notes
+  const handleCreateNote = async ({ paperId, noteTitle, noteContent }) => {
+    if (!requireAuth()) return null
+    const res = await createNote({ paperId, noteTitle, noteContent })
+    if (res?.note) {
+      setNotes(prev => [res.note, ...prev])
+      logActivity('Created note', noteTitle, noteTitle)
+      setRecentActivities(getRecentActivity())
+      showToast(`Saved note "${noteTitle}".`)
+      return res.note
+    }
+    return null
+  }
+
+  const handleDeleteNote = async (noteId) => {
+    if (!requireAuth()) return
+    await deleteNote(noteId)
     setNotes(prev => prev.filter(n => n.id !== noteId))
-    showToast('Research note deleted.')
+    showToast('Deleted note from Supabase.')
   }
 
-  // Highlights actions
+  // Comparisons
+  const handleSaveComparison = async (payload) => {
+    if (!requireAuth()) return null
+    const res = await createComparison(payload)
+    if (res?.comparison) {
+      setComparisons(prev => [res.comparison, ...prev])
+      showToast('Comparison saved to Supabase.')
+      return res.comparison
+    }
+    return null
+  }
+
+  const handleDeleteComparison = async (comparisonId) => {
+    if (!requireAuth()) return
+    await deleteComparison(comparisonId)
+    setComparisons(prev => prev.filter(c => c.id !== comparisonId))
+    showToast('Comparison deleted.')
+  }
+
+  // Relationships & Graph
+  const handleCreateRelationship = async (payload) => {
+    if (!requireAuth()) return null
+    const res = await createRelationship(payload)
+    if (res?.relationship) {
+      setRelationships(prev => [res.relationship, ...prev])
+      const graphRes = await fetchKnowledgeGraph().catch(() => null)
+      if (graphRes) setKnowledgeGraph(graphRes)
+      showToast('Relationship saved to knowledge graph.')
+      return res.relationship
+    }
+    return null
+  }
+
+  // Highlights (browser-only local state)
   const handleSaveHighlight = (hl) => {
     setHighlights(prev => [hl, ...prev.filter(h => h.id !== hl.id)])
-    logActivity('Added smart highlight', `Page ${hl.page}`, hl.paperTitle)
-    setRecentActivities(getRecentActivity())
   }
 
   const handleDeleteHighlight = (hlId) => {
@@ -192,17 +374,24 @@ export default function App() {
     showToast('Highlight deleted.')
   }
 
-  // Collection creation
-  const handleCreateCollection = (col) => {
-    setCollections(prev => [...prev, col])
+  // Open paper/upload in AI Paper Analysis
+  const handleOpenPaper = (paper) => {
+    setActivePaper(paper)
+    setActiveUpload(null)
+    setCurrentPage('AI Paper Analysis')
   }
 
-  // Counts for sidebar badges
+  const handleOpenUpload = (upload) => {
+    setActiveUpload(upload)
+    setActivePaper(null)
+    setCurrentPage('AI Paper Analysis')
+  }
+
   const badgeCounts = useMemo(() => ({
-    libraryCount: savedIds.length + savedUploads.length,
-    savedCount: savedIds.length,
+    libraryCount: userPapers.length,
+    savedCount: userPapers.length,
     notesCount: notes.length,
-  }), [savedIds, savedUploads, notes])
+  }), [userPapers.length, notes.length])
 
   return (
     <div className="app-shell">
@@ -212,7 +401,9 @@ export default function App() {
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         counts={badgeCounts}
-        onToast={showToast}
+        authUser={authUser}
+        onOpenAuth={(mode = 'login') => setAuthModalMode(mode)}
+        onLogout={handleLogout}
       />
 
       <main className="main-area">
@@ -223,17 +414,33 @@ export default function App() {
           onOpenMobile={() => setMobileMenuOpen(true)}
           onToast={showToast}
           onNavigate={setCurrentPage}
+          authUser={authUser}
+          onOpenAuth={(mode = 'login') => setAuthModalMode(mode)}
+          onLogout={handleLogout}
         />
 
         <div className="content">
+          {syncError && authUser && (
+            <div className="status-banner error" role="alert" style={{ marginBottom: 14 }}>
+              <span>Backend sync issue: {syncError}</span>
+              <button className="btn secondary small-btn" onClick={loadUserWorkspace} style={{ marginLeft: 'auto' }}>
+                Retry Sync
+              </button>
+            </div>
+          )}
+
           {currentPage === 'Dashboard' && (
             <Dashboard
-              papers={papers}
-              savedIds={savedIds}
-              savedUploads={savedUploads}
+              authUser={authUser}
+              userPapers={userPapers}
               analysisHistory={analysisHistory}
+              comparisons={comparisons}
+              researchTrends={researchTrends}
+              samplePapers={samplePapers}
               recentActivities={recentActivities}
+              syncLoading={syncLoading}
               onNavigate={setCurrentPage}
+              onOpenAuth={() => setAuthModalMode('login')}
               onOpenPaper={handleOpenPaper}
               onOpenUpload={handleOpenUpload}
             />
@@ -241,40 +448,42 @@ export default function App() {
 
           {currentPage === 'Discover Papers' && (
             <DiscoverPapers
-              papers={papers}
-              savedIds={savedIds}
-              onToggleSave={handleToggleSave}
+              samplePapers={samplePapers}
+              userPapers={userPapers}
+              authUser={authUser}
+              initialQuery={searchQuery}
+              onSavePaper={handleSavePaperToSupabase}
               onOpenPaper={handleOpenPaper}
               onToast={showToast}
-              onNavigate={setCurrentPage}
             />
           )}
 
           {currentPage === 'Upload Papers' && (
             <UploadPapers
-              savedUploads={savedUploads}
-              onUploadSuccess={handleToggleUploadedSave}
-              onSaveUpload={handleToggleUploadedSave}
-              onDeleteUpload={(id) => {
-                setSavedUploads(prev => prev.filter(item => item.id !== id))
-                showToast('Deleted uploaded manuscript.')
-              }}
+              authUser={authUser}
+              sessionUploads={sessionUploads}
+              userPapers={userPapers}
+              onExtracted={handleRecordExtractedPdf}
+              onSavePaper={handleSavePaperToSupabase}
+              onPersistAnalysis={handlePersistAnalysis}
               onOpenAnalysis={handleOpenUpload}
+              onOpenAuth={() => setAuthModalMode('login')}
               onToast={showToast}
             />
           )}
 
           {currentPage === 'My Library' && (
             <MyLibrary
-              papers={papers}
-              savedIds={savedIds}
-              savedUploads={savedUploads}
+              authUser={authUser}
+              userPapers={userPapers}
               collections={collections}
-              onToggleSave={handleToggleSave}
-              onToggleUploadedSave={handleToggleUploadedSave}
-              onOpenPaper={handleOpenPaper}
-              onOpenUpload={handleOpenUpload}
+              onDeletePaper={handleDeleteUserPaper}
               onCreateCollection={handleCreateCollection}
+              onAddPaperToCollection={handleAddPaperToCollection}
+              onRemovePaperFromCollection={handleRemovePaperFromCollection}
+              onExportCsv={handleExportLibraryCsv}
+              onOpenPaper={handleOpenPaper}
+              onOpenAuth={() => setAuthModalMode('login')}
               onToast={showToast}
               onNavigate={setCurrentPage}
             />
@@ -282,13 +491,12 @@ export default function App() {
 
           {currentPage === 'Saved Papers' && (
             <SavedPapers
-              papers={papers}
-              savedIds={savedIds}
-              savedUploads={savedUploads}
-              onToggleSave={handleToggleSave}
-              onToggleUploadedSave={handleToggleUploadedSave}
+              authUser={authUser}
+              userPapers={userPapers}
+              onDeletePaper={handleDeleteUserPaper}
+              onExportCsv={handleExportLibraryCsv}
               onOpenPaper={handleOpenPaper}
-              onOpenUpload={handleOpenUpload}
+              onOpenAuth={() => setAuthModalMode('login')}
               onToast={showToast}
               onNavigate={setCurrentPage}
             />
@@ -296,12 +504,17 @@ export default function App() {
 
           {currentPage === 'AI Paper Analysis' && (
             <PaperAnalysis
-              papers={papers}
-              savedIds={savedIds}
-              onToggleSave={handleToggleSave}
+              authUser={authUser}
+              userPapers={userPapers}
+              sessionUploads={sessionUploads}
+              analysisHistory={analysisHistory}
+              samplePapers={samplePapers}
               activePaper={activePaper}
               uploadedPaper={activeUpload}
-              onSaveAnalysis={handleSaveAnalysis}
+              onSavePaper={handleSavePaperToSupabase}
+              onPersistAnalysis={handlePersistAnalysis}
+              onDeleteAnalysis={handleDeleteAnalysis}
+              onOpenAuth={() => setAuthModalMode('login')}
               onToast={showToast}
               onNavigate={setCurrentPage}
             />
@@ -309,40 +522,52 @@ export default function App() {
 
           {currentPage === 'Research Assistant' && (
             <ResearchAssistant
-              papers={papers}
-              savedUploads={savedUploads}
-              activePaper={activePaper}
-              onToast={showToast}
+              userPapers={userPapers}
+              analysisHistory={analysisHistory}
+              onNavigate={setCurrentPage}
             />
           )}
 
           {currentPage === 'Research Gap Finder' && (
             <GapFinder
-              papers={papers}
-              onToast={showToast}
+              userPapers={userPapers}
+              analysisHistory={analysisHistory}
               onNavigate={setCurrentPage}
             />
           )}
 
           {currentPage === 'Reproducibility Checker' && (
             <ReproducibilityChecker
-              papers={papers}
+              userPapers={userPapers}
+              analysisHistory={analysisHistory}
+              samplePapers={samplePapers}
               activePaper={activePaper}
+              onNavigate={setCurrentPage}
               onToast={showToast}
             />
           )}
 
           {currentPage === 'Compare Papers' && (
             <ComparePapers
-              papers={papers}
+              authUser={authUser}
+              userPapers={userPapers}
+              analysisHistory={analysisHistory}
+              savedComparisons={comparisons}
+              onSaveComparison={handleSaveComparison}
+              onDeleteComparison={handleDeleteComparison}
+              onOpenAuth={() => setAuthModalMode('login')}
               onToast={showToast}
             />
           )}
 
           {currentPage === 'Knowledge Graph' && (
             <KnowledgeGraph
-              papers={papers}
-              savedUploads={savedUploads}
+              authUser={authUser}
+              userPapers={userPapers}
+              relationships={relationships}
+              graphData={knowledgeGraph}
+              onCreateRelationship={handleCreateRelationship}
+              onOpenAuth={() => setAuthModalMode('login')}
               onNavigate={setCurrentPage}
               onToast={showToast}
             />
@@ -350,22 +575,22 @@ export default function App() {
 
           {currentPage === 'Citation Network' && (
             <CitationNetwork
-              papers={papers}
+              userPapers={userPapers}
               onToast={showToast}
-              onNavigate={setCurrentPage}
             />
           )}
 
           {currentPage === 'Literature Review' && (
             <LiteratureReview
-              papers={papers}
-              onToast={showToast}
+              userPapers={userPapers}
+              analysisHistory={analysisHistory}
+              onNavigate={setCurrentPage}
             />
           )}
 
           {currentPage === 'Research Timeline' && (
             <ResearchTimeline
-              papers={papers}
+              papers={samplePapers}
               onOpenPaper={handleOpenPaper}
               onToast={showToast}
             />
@@ -373,29 +598,44 @@ export default function App() {
 
           {currentPage === 'Research Notes' && (
             <ResearchNotes
+              authUser={authUser}
               notes={notes}
               highlights={highlights}
-              papers={papers}
-              onSaveNote={handleSaveNote}
+              userPapers={userPapers}
+              onCreateNote={handleCreateNote}
               onDeleteNote={handleDeleteNote}
               onSaveHighlight={handleSaveHighlight}
               onDeleteHighlight={handleDeleteHighlight}
+              onOpenAuth={() => setAuthModalMode('login')}
               onToast={showToast}
               onOpenPaper={handleOpenPaper}
             />
           )}
 
           {currentPage === 'Settings' && (
-            <Settings onToast={showToast} />
+            <Settings
+              authUser={authUser}
+              onOpenAuth={() => setAuthModalMode('login')}
+              onLogout={handleLogout}
+              onToast={showToast}
+            />
           )}
 
           <footer className="footer">
             <span>© 2025 ResearchLens • Academic Intelligence Platform</span>
             <span>Empirical Rigor & Scientific Reproducibility <span className="footer-heart">✦</span></span>
-            <span>FastAPI & Gemini Ready</span>
+            <span>FastAPI · PyMuPDF · Gemini · Supabase</span>
           </footer>
         </div>
       </main>
+
+      {authModalMode && (
+        <AuthModal
+          initialMode={authModalMode}
+          onClose={() => setAuthModalMode(null)}
+          onAuthSuccess={handleAuthSuccess}
+        />
+      )}
 
       {toastMessage && (
         <div className="toast" role="status" aria-live="polite">

@@ -1,93 +1,72 @@
+from typing import Any
+
 import networkx as nx
-import matplotlib.pyplot as plt
-from paper_manager import supabase
+
+from paper_manager import get_user_papers
+from relationship_manager import view_relationships
 
 
-def get_relationship_graph():
-    try:
-        response = (
-            supabase.table("paper_relationships")
-            .select("source_paper_id, target_paper_id, relationship_type, description")
-            .execute()
+def build_relationship_graph_json(
+    user_id: str,
+    client: Any = None,
+) -> dict[str, Any]:
+    """Build a JSON-serializable knowledge graph of the user's papers and relationships."""
+    user_papers = get_user_papers(user_id, client=client)
+    papers_by_id = {paper["id"]: paper for paper in user_papers}
+    relationships = view_relationships(user_id=user_id, client=client)
+
+    graph = nx.DiGraph()
+    for paper_id, paper in papers_by_id.items():
+        graph.add_node(
+            paper_id,
+            label=paper.get("title") or "Untitled Paper",
+            authors=paper.get("authors") or [],
+            publication_year=paper.get("publication_year"),
+            journal=paper.get("journal"),
         )
 
-        relationships = response.data
-
-        if not relationships:
-            print("No paper relationships found.")
-            return []
-
-        paper_ids = set()
-
-        for relationship in relationships:
-            paper_ids.add(relationship["source_paper_id"])
-            paper_ids.add(relationship["target_paper_id"])
-
-        paper_response = (
-            supabase.table("papers")
-            .select("id, title")
-            .execute()
-        )
-
-        paper_titles = {
-            paper["id"]: paper["title"]
-            for paper in paper_response.data
-        }
-
-        graph = nx.DiGraph()
-
-        for paper_id in paper_ids:
-            graph.add_node(
-                paper_id,
-                label=paper_titles.get(paper_id, "Unknown Paper")
-            )
-
-        for relationship in relationships:
+    for rel in relationships:
+        source_id = rel.get("source_paper_id")
+        target_id = rel.get("target_paper_id")
+        if source_id in papers_by_id and target_id in papers_by_id:
             graph.add_edge(
-                relationship["source_paper_id"],
-                relationship["target_paper_id"],
-                label=relationship["relationship_type"]
+                source_id,
+                target_id,
+                id=rel.get("id"),
+                relationship_type=rel.get("relationship_type"),
+                description=rel.get("description") or "",
             )
 
-        plt.figure(figsize=(12, 8))
-
-        positions = nx.spring_layout(graph, seed=42)
-
-        labels = {
-            node: paper_titles.get(node, "Unknown Paper")
-            for node in graph.nodes()
+    nodes = [
+        {
+            "id": node_id,
+            "label": attrs.get("label", "Untitled Paper"),
+            "authors": attrs.get("authors", []),
+            "publication_year": attrs.get("publication_year"),
+            "journal": attrs.get("journal"),
         }
+        for node_id, attrs in graph.nodes(data=True)
+    ]
+    edges = [
+        {
+            "id": attrs.get("id"),
+            "source": source,
+            "target": target,
+            "relationship_type": attrs.get("relationship_type"),
+            "description": attrs.get("description", ""),
+        }
+        for source, target, attrs in graph.edges(data=True)
+    ]
 
-        nx.draw(
-            graph,
-            positions,
-            labels=labels,
-            with_labels=True,
-            node_size=3500,
-            node_color="lightblue",
-            font_size=8,
-            font_weight="bold",
-            arrows=True
-        )
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "node_count": len(nodes),
+        "edge_count": len(edges),
+    }
 
-        edge_labels = nx.get_edge_attributes(graph, "label")
 
-        nx.draw_networkx_edge_labels(
-            graph,
-            positions,
-            edge_labels=edge_labels,
-            font_size=9
-        )
-
-        plt.title("Research Paper Relationship Graph")
-        plt.axis("off")
-        plt.tight_layout()
-        plt.show()
-
-        print("\nResearch relationship graph generated successfully!")
-
-        return relationships
-
-    except Exception as error:
-        print("Unable to generate relationship graph:", error)
-        return None
+def get_relationship_graph(user_id: str | None = None, client: Any = None):
+    if user_id is not None:
+        return build_relationship_graph_json(user_id, client=client)
+    return view_relationships(client=client)

@@ -1,95 +1,107 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {
   Compass,
   Search,
-  Filter,
   Bookmark,
-  FileText,
   BookOpen,
   ArrowUpRight,
   Sparkles,
-  SlidersHorizontal,
-  ExternalLink,
-  ChevronDown,
   Globe,
+  LoaderCircle,
 } from 'lucide-react'
 import CitationModal from '../components/CitationModal'
 import { searchSemanticScholar } from '../services/semanticScholar'
 
 export default function DiscoverPapers({
-  papers = [],
-  savedIds = [],
-  onToggleSave,
+  samplePapers = [],
+  userPapers = [],
+  authUser = null,
+  initialQuery = '',
+  onSavePaper,
   onOpenPaper,
   onToast,
-  onNavigate,
 }) {
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [selectedTopic, setSelectedTopic] = useState('All')
   const [selectedVenue, setSelectedVenue] = useState('All')
-  const [sortBy, setSortBy] = useState('citations') // 'citations' | 'year' | 'title'
+  const [sortBy, setSortBy] = useState('citations')
   const [selectedPaperForCitation, setSelectedPaperForCitation] = useState(null)
-  const [semanticSearchActive, setSemanticSearchActive] = useState(false)
+  const [liveResults, setLiveResults] = useState(null)
   const [semanticLoading, setSemanticLoading] = useState(false)
+  const [savingId, setSavingId] = useState(null)
 
-  const topics = useMemo(() => {
-    return ['All', ...new Set(papers.map(p => p.topic))]
-  }, [papers])
+  useEffect(() => {
+    if (initialQuery) setQuery(initialQuery)
+  }, [initialQuery])
 
-  const venues = useMemo(() => {
-    return ['All', ...new Set(papers.map(p => p.venue))]
-  }, [papers])
+  const activeList = liveResults || samplePapers.map(p => ({ ...p, isSample: true }))
+
+  const topics = useMemo(() => ['All', ...new Set(activeList.map(p => p.topic).filter(Boolean))], [activeList])
+  const venues = useMemo(() => ['All', ...new Set(activeList.map(p => p.venue).filter(Boolean))], [activeList])
 
   const filteredPapers = useMemo(() => {
-    let result = papers.filter(p => {
-      const matchQuery = (
-        p.title + ' ' +
-        p.authors + ' ' +
-        p.topic + ' ' +
-        (p.tags ? p.tags.join(' ') : '') + ' ' +
-        (p.abstract || '')
+    const result = activeList.filter(p => {
+      const matchQuery = !query.trim() || (
+        `${p.title} ${p.authors} ${p.topic || ''} ${(p.tags || []).join(' ')} ${p.abstract || ''}`
       ).toLowerCase().includes(query.toLowerCase())
-
       const matchTopic = selectedTopic === 'All' || p.topic === selectedTopic
       const matchVenue = selectedVenue === 'All' || p.venue === selectedVenue
-
       return matchQuery && matchTopic && matchVenue
     })
 
-    if (sortBy === 'citations') {
-      result.sort((a, b) => (b.citations || 0) - (a.citations || 0))
-    } else if (sortBy === 'year') {
-      result.sort((a, b) => (b.year || 0) - (a.year || 0))
-    } else if (sortBy === 'title') {
-      result.sort((a, b) => a.title.localeCompare(b.title))
-    }
-
+    if (sortBy === 'citations') result.sort((a, b) => (b.citations || 0) - (a.citations || 0))
+    else if (sortBy === 'year') result.sort((a, b) => (b.year || 0) - (a.year || 0))
+    else if (sortBy === 'title') result.sort((a, b) => a.title.localeCompare(b.title))
     return result
-  }, [papers, query, selectedTopic, selectedVenue, sortBy])
+  }, [activeList, query, selectedTopic, selectedVenue, sortBy])
 
   const handleSemanticSearch = async () => {
-    if (!query.trim()) return
+    if (!query.trim() || semanticLoading) return
     setSemanticLoading(true)
-    onToast?.(`Querying Semantic Scholar academic corpus for "${query}"...`)
-    const results = await searchSemanticScholar(query, 5)
+    const results = await searchSemanticScholar(query, 10)
     setSemanticLoading(false)
     if (results && results.length > 0) {
-      onToast?.(`Retrieved ${results.length} live academic papers from Semantic Scholar.`)
+      setLiveResults(results)
+      setSelectedTopic('All')
+      setSelectedVenue('All')
+      onToast?.(`Retrieved ${results.length} live papers from Semantic Scholar.`)
     } else {
-      onToast?.('Semantic Scholar API is in preview mode; displaying local academic matches.')
+      setLiveResults(null)
+      onToast?.('Semantic Scholar returned no results or is unavailable; showing Sample Reference Corpus.')
+    }
+  }
+
+  const handleSaveToLibrary = async (paper) => {
+    setSavingId(paper.id)
+    try {
+      const authors = Array.isArray(paper.authors)
+        ? paper.authors
+        : String(paper.authors || '').split(',').map(s => s.trim()).filter(Boolean)
+      const created = await onSavePaper?.({
+        title: paper.title,
+        abstract: paper.abstract || null,
+        authors,
+        doi: paper.doi || null,
+        publication_year: typeof paper.year === 'number' ? paper.year : null,
+        journal: paper.venue || null,
+      })
+      if (created) onToast?.(`Saved "${created.title}" to Supabase library.`)
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Unable to save paper.')
+    } finally {
+      setSavingId(null)
     }
   }
 
   return (
     <div className="discover-page">
-      {/* Intro Header */}
       <div className="page-intro-box">
         <div className="intro-content">
           <div className="eyebrow"><Compass size={14} /> CORPUS EXPLORATION & DISCOVERY</div>
           <h2>Discover Research Papers</h2>
           <p>
-            Explore landmark scientific publications, filter by research topics, venues, and citation impact,
-            or query Semantic Scholar API for academic preprints.
+            Search the live Semantic Scholar API or browse the built-in Sample Reference Corpus,
+            and save papers directly into your Supabase library.
           </p>
         </div>
 
@@ -97,59 +109,48 @@ export default function DiscoverPapers({
           className="btn secondary"
           onClick={() => {
             setQuery('')
+            setLiveResults(null)
             setSelectedTopic('All')
             setSelectedVenue('All')
             setSortBy('citations')
           }}
         >
-          Reset Filters
+          Reset View
         </button>
       </div>
 
-      {/* Filter and Search Bar */}
       <div className="discover-filter-card">
         <div className="search-field">
           <Search size={16} />
           <input
-            placeholder="Search by title, author, keyword, methodology (e.g. Transformers, RAG, ResNet)..."
+            placeholder="Search Semantic Scholar or filter corpus (e.g. Transformers, RAG, LoRA)..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleSemanticSearch()
             }}
           />
-          {query && (
-            <button className="clear-btn" onClick={() => setQuery('')}>×</button>
-          )}
+          {query && <button className="clear-btn" onClick={() => setQuery('')}>×</button>}
         </div>
 
         <div className="filter-selects-row">
           <div className="select-wrap">
             <label>Topic:</label>
-            <select
-              value={selectedTopic}
-              onChange={(e) => setSelectedTopic(e.target.value)}
-            >
+            <select value={selectedTopic} onChange={(e) => setSelectedTopic(e.target.value)}>
               {topics.map(t => <option key={t} value={t}>{t}</option>)}
             </select>
           </div>
 
           <div className="select-wrap">
             <label>Venue:</label>
-            <select
-              value={selectedVenue}
-              onChange={(e) => setSelectedVenue(e.target.value)}
-            >
+            <select value={selectedVenue} onChange={(e) => setSelectedVenue(e.target.value)}>
               {venues.map(v => <option key={v} value={v}>{v}</option>)}
             </select>
           </div>
 
           <div className="select-wrap">
             <label>Sort By:</label>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-            >
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
               <option value="citations">Most Cited</option>
               <option value="year">Latest Publication</option>
               <option value="title">Title (A-Z)</option>
@@ -159,17 +160,21 @@ export default function DiscoverPapers({
           <button
             className="btn secondary semantic-btn"
             onClick={handleSemanticSearch}
-            disabled={semanticLoading}
-            title="Search external Semantic Scholar index"
+            disabled={semanticLoading || !query.trim()}
           >
-            <Globe size={14} /> Semantic Search
+            {semanticLoading ? <LoaderCircle size={14} className="spin" /> : <Globe size={14} />}
+            Semantic Search
           </button>
         </div>
       </div>
 
-      {/* Papers List */}
       <div className="discover-results-header">
-        <span>Showing <b>{filteredPapers.length}</b> papers matching criteria</span>
+        <span>
+          Showing <b>{filteredPapers.length}</b> paper(s){' '}
+          <span className="sample-tag" style={{ marginLeft: 8 }}>
+            {liveResults ? 'LIVE SEMANTIC SCHOLAR RESULTS' : 'SAMPLE REFERENCE CORPUS'}
+          </span>
+        </span>
       </div>
 
       {filteredPapers.length === 0 ? (
@@ -181,25 +186,28 @@ export default function DiscoverPapers({
             className="btn primary"
             onClick={() => {
               setQuery('')
+              setLiveResults(null)
               setSelectedTopic('All')
               setSelectedVenue('All')
             }}
           >
-            Clear All Filters
+            Reset Filters
           </button>
         </div>
       ) : (
         <div className="paper-card-list">
           {filteredPapers.map(paper => {
-            const isSaved = savedIds.includes(paper.id)
-
+            const alreadySaved = authUser && userPapers.some(
+              up => up.title?.toLowerCase() === paper.title?.toLowerCase(),
+            )
             return (
               <div className="paper-discover-card" key={paper.id}>
                 <div className="card-top-row">
                   <div className="card-badge-group">
+                    {paper.isSample && <span className="sample-tag">SAMPLE</span>}
+                    {paper.isLiveApiResult && <span className="status-pill green">Semantic Scholar</span>}
                     <span className="topic-badge">{paper.topic}</span>
                     <span className="venue-badge">{paper.venue} {paper.year}</span>
-                    {paper.doi && <span className="doi-badge">DOI Available</span>}
                   </div>
 
                   <div className="card-top-actions">
@@ -211,34 +219,23 @@ export default function DiscoverPapers({
                       <BookOpen size={16} />
                     </button>
                     <button
-                      className={`icon-btn save-btn ${isSaved ? 'saved' : ''}`}
-                      onClick={() => onToggleSave(paper.id)}
-                      title={isSaved ? 'Remove from library' : 'Save paper'}
+                      className={`icon-btn save-btn ${alreadySaved ? 'saved' : ''}`}
+                      disabled={savingId === paper.id || alreadySaved}
+                      onClick={() => handleSaveToLibrary(paper)}
+                      title={alreadySaved ? 'Saved in Supabase library' : 'Save to Supabase library'}
                     >
-                      <Bookmark size={16} fill={isSaved ? 'currentColor' : 'none'} />
+                      {savingId === paper.id
+                        ? <LoaderCircle size={15} className="spin" />
+                        : <Bookmark size={16} fill={alreadySaved ? 'currentColor' : 'none'} />}
                     </button>
                   </div>
                 </div>
 
-                <h3
-                  className="card-paper-title"
-                  onClick={() => onOpenPaper(paper)}
-                >
+                <h3 className="card-paper-title" onClick={() => onOpenPaper(paper)}>
                   {paper.title}
                 </h3>
                 <p className="card-authors">{paper.authors}</p>
-
-                <p className="card-abstract">
-                  {paper.abstract}
-                </p>
-
-                {paper.tags && paper.tags.length > 0 && (
-                  <div className="card-tag-row">
-                    {paper.tags.map(t => (
-                      <span className="mini-tag" key={t}>{t}</span>
-                    ))}
-                  </div>
-                )}
+                <p className="card-abstract">{paper.abstract}</p>
 
                 <div className="card-bottom-bar">
                   <div className="citation-count-box">
@@ -249,15 +246,16 @@ export default function DiscoverPapers({
                   <div className="card-cta-group">
                     <button
                       className="btn secondary small-btn"
-                      onClick={() => setSelectedPaperForCitation(paper)}
+                      disabled={savingId === paper.id || alreadySaved}
+                      onClick={() => handleSaveToLibrary(paper)}
                     >
-                      <BookOpen size={14} /> Cite (APA/IEEE)
+                      <Bookmark size={14} /> {alreadySaved ? 'In Library' : 'Save to Library'}
                     </button>
                     <button
                       className="btn primary small-btn"
                       onClick={() => onOpenPaper(paper)}
                     >
-                      <Sparkles size={14} /> AI Analysis <ArrowUpRight size={14} />
+                      <Sparkles size={14} /> View Details <ArrowUpRight size={14} />
                     </button>
                   </div>
                 </div>
@@ -267,7 +265,6 @@ export default function DiscoverPapers({
         </div>
       )}
 
-      {/* Citation Generator Modal */}
       {selectedPaperForCitation && (
         <CitationModal
           paper={selectedPaperForCitation}

@@ -3,93 +3,60 @@ import {
   BookOpen,
   Bookmark,
   Compass,
-  Clock3,
   FileText,
   UploadCloud,
-  Plus,
   ArrowUpRight,
   Sparkles,
   GitCompareArrows,
-  CheckCircle2,
-  TrendingUp,
-  Activity,
   Layers,
-  ChevronRight,
+  LoaderCircle,
 } from 'lucide-react'
 import TopicDistributionChart from '../components/charts/TopicDistributionChart'
 import PublicationYearChart from '../components/charts/PublicationYearChart'
 
 export default function Dashboard({
-  papers = [],
-  savedIds = [],
-  savedUploads = [],
+  authUser = null,
+  userPapers = [],
   analysisHistory = [],
+  comparisons = [],
+  researchTrends = null,
+  samplePapers = [],
   recentActivities = [],
+  syncLoading = false,
   onNavigate,
+  onOpenAuth,
   onOpenPaper,
-  onOpenUpload,
 }) {
-  const publishedPapers = papers.filter(p => p.venue !== 'Demo collection')
-  const totalAnalyzed = analysisHistory.length + 4 // sample landmark pre-analyzed + user history
-  const totalSaved = savedIds.length + savedUploads.length
-  const uniqueTopics = new Set(papers.map(p => p.topic)).size
-  const papersComparedCount = 3
+  const totalAnalyzed = analysisHistory.length
+  const totalSaved = userPapers.length
+  const totalComparisons = comparisons.length
 
-  // Charts data calculation
-  const topicCounts = papers.reduce((acc, p) => {
-    acc[p.topic] = (acc[p.topic] || 0) + 1
-    return acc
-  }, {})
-  const topicChartData = Object.entries(topicCounts).map(([name, count]) => ({ name, count }))
+  const journalChartData = (researchTrends?.publications_by_journal || []).map(item => ({
+    name: item.journal,
+    count: item.count,
+  }))
 
-  const yearCounts = publishedPapers.reduce((acc, p) => {
-    acc[p.year] = (acc[p.year] || 0) + 1
-    return acc
-  }, {})
-  const yearChartData = Object.entries(yearCounts)
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => Number(a.name) - Number(b.name))
+  const yearChartData = (researchTrends?.publications_by_year || []).map(item => ({
+    name: String(item.year),
+    count: item.count,
+  }))
 
-  const recentAnalyzed = [
-    ...(analysisHistory.slice(0, 2).map(item => ({
-      id: item.id,
-      title: item.metadata?.title || item.filename,
-      author: item.metadata?.author || 'Extracted manuscript',
-      time: new Date(item.createdAt).toLocaleDateString(),
-      isUpload: true,
-      rawRecord: item,
-    }))),
-    {
-      id: 1,
-      title: 'Attention Is All You Need',
-      author: 'Vaswani et al. · NeurIPS',
-      time: 'Completed',
-      isUpload: false,
-    },
-    {
-      id: 2,
-      title: 'BERT: Pre-training of Deep Bidirectional Transformers',
-      author: 'Devlin et al. · NAACL',
-      time: 'Completed',
-      isUpload: false,
-    },
-  ].slice(0, 3)
+  const uniqueJournals = journalChartData.length
 
   return (
     <div className="dashboard-page">
-      {/* Hero Banner */}
       <div className="hero-banner">
         <div className="hero-copy">
           <div className="hero-chip">
-            <Sparkles size={13} /> NEXT-GEN RESEARCH INTELLIGENCE
+            <Sparkles size={13} /> RESEARCHLENS PLATFORM
           </div>
           <h2>
             From Information Overload<br />
             to <span>Empirical Clarity.</span>
           </h2>
           <p>
-            Extract full-text manuscripts, audit scientific reproducibility, evaluate cross-paper
-            research gaps, and synthesize literature with verifiable evidence.
+            Extract full-text manuscripts with PyMuPDF, run structured Gemini AI analysis,
+            verify reproducibility evidence, and persist your research library in Supabase.
           </p>
           <div className="hero-actions">
             <button
@@ -98,12 +65,21 @@ export default function Dashboard({
             >
               <UploadCloud size={16} /> Upload & Extract PDF
             </button>
-            <button
-              className="btn secondary hero-btn-subtle"
-              onClick={() => onNavigate('Discover Papers')}
-            >
-              <Compass size={16} /> Discover Corpus
-            </button>
+            {authUser ? (
+              <button
+                className="btn secondary hero-btn-subtle"
+                onClick={() => onNavigate('My Library')}
+              >
+                <Bookmark size={16} /> My Supabase Library
+              </button>
+            ) : (
+              <button
+                className="btn secondary hero-btn-subtle"
+                onClick={onOpenAuth}
+              >
+                <Compass size={16} /> Sign In to Sync
+              </button>
+            )}
           </div>
         </div>
 
@@ -121,173 +97,193 @@ export default function Dashboard({
         <div className="hero-glow" />
       </div>
 
-      {/* Primary Metrics Grid */}
+      {syncLoading && (
+        <div className="notice-box" style={{ marginBottom: 14 }}>
+          <LoaderCircle size={15} className="spin" />
+          <span>Syncing your papers, analyses, and trends from Supabase...</span>
+        </div>
+      )}
+
       <div className="stat-grid">
         <div className="stat-card">
           <div className="stat-top">
-            <span>Papers Analyzed</span>
+            <span>Saved Analyses</span>
             <div className="stat-icon"><FileText size={17} /></div>
           </div>
-          <div className="stat-value">{totalAnalyzed}</div>
-          <small>Verified AI extractions</small>
+          <div className="stat-value">{authUser ? totalAnalyzed : '—'}</div>
+          <small>{authUser ? 'Persisted in Supabase' : 'Sign in to view'}</small>
         </div>
 
         <div className="stat-card">
           <div className="stat-top">
-            <span>Saved in Library</span>
+            <span>Papers in Library</span>
             <div className="stat-icon"><Bookmark size={17} /></div>
           </div>
-          <div className="stat-value">{totalSaved}</div>
-          <small>Personal collections</small>
+          <div className="stat-value">{authUser ? totalSaved : '—'}</div>
+          <small>{authUser ? 'Linked via saved_papers' : 'Sign in to view'}</small>
         </div>
 
         <div className="stat-card">
           <div className="stat-top">
-            <span>Research Topics</span>
+            <span>Publication Venues</span>
             <div className="stat-icon"><Compass size={17} /></div>
           </div>
-          <div className="stat-value">{uniqueTopics}</div>
-          <small>Active thematic domains</small>
+          <div className="stat-value">{authUser ? uniqueJournals : '—'}</div>
+          <small>{authUser ? 'From /api/trends/' : 'Sign in to view'}</small>
         </div>
 
         <div className="stat-card">
           <div className="stat-top">
-            <span>Cross-Paper Comparisons</span>
+            <span>Saved Comparisons</span>
             <div className="stat-icon"><GitCompareArrows size={17} /></div>
           </div>
-          <div className="stat-value">{papersComparedCount}</div>
-          <small>Comparative matrices</small>
+          <div className="stat-value">{authUser ? totalComparisons : '—'}</div>
+          <small>{authUser ? 'Persisted in Supabase' : 'Sign in to view'}</small>
         </div>
       </div>
 
-      {/* Distribution Charts Grid */}
       <div className="dashboard-grid">
         <div className="panel chart-panel">
           <div className="panel-title">
             <div>
-              <h3>Research Topic Distribution</h3>
-              <p>Frequency of papers categorized across scientific domains</p>
+              <h3>Publications by Journal / Venue</h3>
+              <p>Live aggregation from backend <code>GET /api/trends/</code></p>
             </div>
-            <span className="sample-tag">ACADEMIC CORPUS</span>
+            <span className="sample-tag">{authUser ? 'LIVE BACKEND TRENDS' : 'SIGN IN REQUIRED'}</span>
           </div>
-          <TopicDistributionChart data={topicChartData} />
+          {authUser && journalChartData.length > 0 ? (
+            <TopicDistributionChart data={journalChartData} />
+          ) : (
+            <div className="trend-empty">
+              {authUser
+                ? 'No journal metadata in your saved papers yet. Save papers with a journal/venue to populate this chart.'
+                : 'Sign in and save papers to view your live research trends.'}
+            </div>
+          )}
         </div>
 
         <div className="panel chart-panel">
           <div className="panel-title">
             <div>
-              <h3>Publication Timeline</h3>
-              <p>Landmark paper publication distribution by year</p>
+              <h3>Publications by Year</h3>
+              <p>Live aggregation from backend <code>GET /api/trends/</code></p>
             </div>
-            <span className="sample-tag">HISTORICAL DATA</span>
+            <span className="sample-tag">{authUser ? 'LIVE BACKEND TRENDS' : 'SIGN IN REQUIRED'}</span>
           </div>
-          <PublicationYearChart data={yearChartData} />
+          {authUser && yearChartData.length > 0 ? (
+            <PublicationYearChart data={yearChartData} />
+          ) : (
+            <div className="trend-empty">
+              {authUser
+                ? 'No publication year data in your saved papers yet.'
+                : 'Sign in and save papers to view publication year trends.'}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Two Column Section: Recently Analyzed + Activity Timeline */}
       <div className="dashboard-grid" style={{ marginTop: 14 }}>
-        {/* Recently Analyzed Papers */}
         <section className="panel">
           <div className="panel-title">
             <div>
-              <h3>Recently Analyzed Papers</h3>
-              <p>Full-text extractions and reproducibility audits</p>
+              <h3>Saved AI Analyses</h3>
+              <p>{authUser ? 'Your recent Gemini analyses in Supabase' : `Sample reference corpus (${samplePapers.length} papers)`}</p>
             </div>
             <button className="text-link" onClick={() => onNavigate('AI Paper Analysis')}>
-              View workspace <ArrowUpRight size={14} />
+              Open workspace <ArrowUpRight size={14} />
             </button>
           </div>
 
-          <div className="recent-list">
-            {recentAnalyzed.map(paper => (
-              <div
-                className="recent-item"
-                key={paper.id}
-                onClick={() => {
-                  if (paper.isUpload) {
-                    onOpenUpload(paper.rawRecord)
-                  } else {
-                    const match = papers.find(p => p.id === paper.id)
-                    if (match) onOpenPaper(match)
-                  }
-                }}
-              >
-                <div className="recent-item-icon">
-                  <FileText size={16} />
-                </div>
-                <div className="recent-item-info">
-                  <b>{paper.title}</b>
-                  <span>{paper.author}</span>
-                </div>
-                <span className="recent-item-badge">{paper.time}</span>
+          {authUser ? (
+            analysisHistory.length === 0 ? (
+              <div className="trend-empty">
+                No saved analyses yet. Upload a PDF and run Gemini analysis to store it here.
               </div>
-            ))}
-          </div>
+            ) : (
+              <div className="recent-list">
+                {analysisHistory.slice(0, 4).map(item => (
+                  <div
+                    className="recent-item"
+                    key={item.id}
+                    onClick={() => {
+                      const linkedPaper = userPapers.find(p => p.id === item.paper_id)
+                      onOpenPaper(linkedPaper || { ...item, title: item.research_title, analysis: item })
+                    }}
+                  >
+                    <div className="recent-item-icon"><FileText size={16} /></div>
+                    <div className="recent-item-info">
+                      <b>{item.research_title || 'Saved Analysis'}</b>
+                      <span>{Array.isArray(item.authors) && item.authors.length ? item.authors.join(', ') : 'Authors unavailable'}</span>
+                    </div>
+                    <span className="recent-item-badge">
+                      {item.created_at ? new Date(item.created_at).toLocaleDateString() : 'Saved'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            <div className="trend-empty">
+              Sign in to view your saved Supabase papers and Gemini analyses, or explore Sample Reference papers in Discover Papers.
+            </div>
+          )}
         </section>
 
-        {/* Research Activity Timeline */}
         <section className="panel">
           <div className="panel-title">
             <div>
-              <h3>Research Activity Timeline</h3>
-              <p>Chronological actions logged during your session</p>
+              <h3>Session Activity Log</h3>
+              <p>Actions recorded in this browser session</p>
             </div>
-            <span className="status-pill">Live Session</span>
+            <span className="status-pill">{authUser ? 'Authenticated' : 'Guest'}</span>
           </div>
 
-          <div className="activity-timeline">
-            {recentActivities.slice(0, 4).map((act, index) => (
-              <div className="activity-entry" key={act.id || index}>
-                <div className="activity-marker">
-                  <span className="activity-dot" />
-                  {index < 3 && <span className="activity-line" />}
+          {recentActivities.length === 0 ? (
+            <div className="trend-empty">No recent activity yet.</div>
+          ) : (
+            <div className="activity-timeline">
+              {recentActivities.slice(0, 4).map((act, index) => (
+                <div className="activity-entry" key={act.id || index}>
+                  <div className="activity-marker">
+                    <span className="activity-dot" />
+                    {index < Math.min(recentActivities.length, 4) - 1 && <span className="activity-line" />}
+                  </div>
+                  <div className="activity-details">
+                    <b>{act.action}</b>
+                    <p>{act.details} {act.paperTitle && <span className="activity-paper">• {act.paperTitle}</span>}</p>
+                    <small>{new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>
+                  </div>
                 </div>
-                <div className="activity-details">
-                  <b>{act.action}</b>
-                  <p>{act.details} {act.paperTitle && <span className="activity-paper">• {act.paperTitle}</span>}</p>
-                  <small>{new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
       </div>
 
-      {/* Quick Action Navigation Strip */}
       <div className="quick-actions-strip">
-        <button
-          className="quick-action-card"
-          onClick={() => onNavigate('Upload Papers')}
-        >
+        <button className="quick-action-card" onClick={() => onNavigate('Upload Papers')}>
           <div className="quick-action-icon"><UploadCloud size={20} /></div>
           <div>
             <b>Upload New Paper</b>
-            <span>Drag-and-drop PDF extraction with PyMuPDF</span>
+            <span>PyMuPDF extraction + Gemini analysis</span>
           </div>
           <ArrowUpRight size={16} />
         </button>
 
-        <button
-          className="quick-action-card"
-          onClick={() => onNavigate('Research Gap Finder')}
-        >
+        <button className="quick-action-card" onClick={() => onNavigate('Reproducibility Checker')}>
           <div className="quick-action-icon"><Sparkles size={20} /></div>
           <div>
-            <b>Explore Research Gaps</b>
-            <span>Cross-literature saturation & missing experiments</span>
+            <b>Reproducibility Audit</b>
+            <span>10-item evidence-verified checklist</span>
           </div>
           <ArrowUpRight size={16} />
         </button>
 
-        <button
-          className="quick-action-card"
-          onClick={() => onNavigate('Compare Papers')}
-        >
+        <button className="quick-action-card" onClick={() => onNavigate('Compare Papers')}>
           <div className="quick-action-icon"><GitCompareArrows size={20} /></div>
           <div>
-            <b>Compare 2–5 Papers</b>
-            <span>Side-by-side matrices of algorithms & metrics</span>
+            <b>Compare Papers</b>
+            <span>Side-by-side matrices saved to Supabase</span>
           </div>
           <ArrowUpRight size={16} />
         </button>

@@ -1,73 +1,80 @@
-from paper_manager import supabase
-import matplotlib.pyplot as plt
-import pandas as pd
+from typing import Any
+
+from paper_manager import get_user_papers
+from supabase_client import (
+    DatabaseOperationError,
+    create_supabase_client,
+    extract_response_data,
+)
 
 
-def get_research_trends():
+def _aggregate_trends(papers: list[dict[str, Any]]) -> dict[str, Any]:
+    year_counts: dict[int, int] = {}
+    journal_counts: dict[str, int] = {}
+    author_counts: dict[str, int] = {}
+
+    for paper in papers:
+        year = paper.get("publication_year")
+        if isinstance(year, int):
+            year_counts[year] = year_counts.get(year, 0) + 1
+
+        journal = paper.get("journal")
+        if isinstance(journal, str) and journal.strip():
+            key = journal.strip()
+            journal_counts[key] = journal_counts.get(key, 0) + 1
+
+        authors = paper.get("authors")
+        if isinstance(authors, list):
+            for author in authors:
+                if isinstance(author, str) and author.strip():
+                    name = author.strip()
+                    author_counts[name] = author_counts.get(name, 0) + 1
+        elif isinstance(authors, str) and authors.strip():
+            name = authors.strip()
+            author_counts[name] = author_counts.get(name, 0) + 1
+
+    publications_by_year = [
+        {"year": year, "count": year_counts[year]}
+        for year in sorted(year_counts)
+    ]
+    publications_by_journal = [
+        {"journal": journal, "count": count}
+        for journal, count in sorted(
+            journal_counts.items(), key=lambda item: (-item[1], item[0])
+        )
+    ]
+    top_authors = [
+        {"author": author, "count": count}
+        for author, count in sorted(
+            author_counts.items(), key=lambda item: (-item[1], item[0])
+        )
+    ]
+
+    return {
+        "total_papers": len(papers),
+        "publications_by_year": publications_by_year,
+        "publications_by_journal": publications_by_journal,
+        "top_authors": top_authors,
+    }
+
+
+def compute_research_trends(user_id: str, client: Any = None) -> dict[str, Any]:
+    papers = get_user_papers(user_id, client=client)
+    return _aggregate_trends(papers)
+
+
+def get_research_trends(user_id: str | None = None, client: Any = None):
+    if user_id is not None:
+        return compute_research_trends(user_id, client=client)
+
+    sb = client if client is not None else create_supabase_client()
     try:
         response = (
-            supabase.table("papers")
+            sb.table("papers")
             .select("title, authors, publication_year, journal, abstract")
             .execute()
         )
-
-        papers = response.data
-
-        if not papers:
-            print("No research papers found.")
-            return []
-
-        print("\n===== RESEARCH TRENDS ANALYSIS =====")
-
-        year_counts = {}
-
-        for paper in papers:
-            year = paper.get("publication_year")
-
-            if year:
-                year_counts[year] = year_counts.get(year, 0) + 1
-
-        print("\nPublications by Year:")
-
-        for year in sorted(year_counts):
-            print(year, ":", year_counts[year], "paper(s)")
-
-        # Publication year chart
-        if year_counts:
-            plt.figure(figsize=(8, 5))
-            plt.bar(year_counts.keys(), year_counts.values())
-            plt.title("Research Publications by Year")
-            plt.xlabel("Publication Year")
-            plt.ylabel("Number of Papers")
-            plt.tight_layout()
-            plt.show()
-
-        journal_counts = {}
-
-        for paper in papers:
-            journal = paper.get("journal")
-
-            if journal:
-                journal_counts[journal] = journal_counts.get(journal, 0) + 1
-
-        print("\nPublications by Journal:")
-
-        for journal, count in journal_counts.items():
-            print(journal, ":", count, "paper(s)")
-
-        # Journal publication chart
-        if journal_counts:
-            plt.figure(figsize=(8, 5))
-            plt.bar(journal_counts.keys(), journal_counts.values())
-            plt.title("Research Publications by Journal")
-            plt.xlabel("Journal")
-            plt.ylabel("Number of Papers")
-            plt.xticks(rotation=45, ha="right")
-            plt.tight_layout()
-            plt.show()
-
-        return papers
-
     except Exception as error:
-        print("Unable to analyze research trends:", error)
-        return None
+        raise DatabaseOperationError("Unable to analyze research trends.") from error
+
+    return _aggregate_trends(extract_response_data(response))

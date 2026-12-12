@@ -7,179 +7,141 @@ import {
   Trash2,
   Download,
   Search,
-  ArrowUpRight,
 } from 'lucide-react'
 import CitationModal from '../components/CitationModal'
-import { downloadFile } from '../utils/exportUtils'
 
 export default function SavedPapers({
-  papers = [],
-  savedIds = [],
-  savedUploads = [],
-  onToggleSave,
-  onToggleUploadedSave,
+  authUser = null,
+  userPapers = [],
+  onDeletePaper,
+  onExportCsv,
   onOpenPaper,
-  onOpenUpload,
+  onOpenAuth,
   onToast,
   onNavigate,
 }) {
   const [search, setSearch] = useState('')
   const [selectedCitationPaper, setSelectedCitationPaper] = useState(null)
+  const [error, setError] = useState('')
 
-  const savedCanonical = papers.filter(p => savedIds.includes(p.id))
-  const filteredCanonical = savedCanonical.filter(p =>
-    (p.title + ' ' + p.authors + ' ' + p.topic).toLowerCase().includes(search.toLowerCase()),
-  )
-  const filteredUploads = savedUploads.filter(u =>
-    (u.metadata?.title || u.filename).toLowerCase().includes(search.toLowerCase()),
-  )
-
-  const totalSaved = filteredCanonical.length + filteredUploads.length
-
-  const handleExportCSV = () => {
-    const rows = [
-      ['Title', 'Authors', 'Year', 'Venue', 'Topic', 'Citations'],
-      ...savedCanonical.map(p => [p.title, p.authors, p.year, p.venue, p.topic, p.citations]),
-      ...savedUploads.map(u => [u.metadata?.title || u.filename, u.metadata?.author || 'N/A', 2024, 'PDF Upload', u.metadata?.subject || 'N/A', 0]),
-    ]
-    const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n')
-    downloadFile(csv, `saved-papers-${Date.now()}.csv`, 'text/csv')
-    onToast?.('Saved papers list exported as CSV.')
-  }
+  const filtered = userPapers.filter(p => {
+    if (!search.trim()) return true
+    const authorsStr = Array.isArray(p.authors) ? p.authors.join(' ') : (p.authors || '')
+    return `${p.title} ${authorsStr} ${p.journal || ''}`.toLowerCase().includes(search.toLowerCase())
+  })
 
   return (
     <div className="saved-papers-page">
-      {/* Intro Header */}
       <div className="page-intro-box">
         <div className="intro-content">
-          <div className="eyebrow"><Bookmark size={14} /> BOOKMARKED LITERATURE</div>
+          <div className="eyebrow"><Bookmark size={14} /> SAVED SUPABASE LITERATURE</div>
           <h2>Saved Papers</h2>
           <p>
-            Quick access to your curated research papers. Review key metadata, generate APA/IEEE citations,
-            and jump into in-depth AI analysis.
+            Papers saved to your Supabase account via <code>saved_papers</code>.
           </p>
         </div>
 
-        <button className="btn secondary" onClick={handleExportCSV}>
+        <button
+          className="btn secondary"
+          disabled={!authUser || userPapers.length === 0}
+          onClick={() => onExportCsv?.().catch(e => setError(e.message))}
+        >
           <Download size={15} /> Export CSV
         </button>
       </div>
 
-      {/* Search Bar */}
-      <div className="library-search-strip">
-        <div className="search-field-mini">
-          <Search size={15} />
-          <input
-            placeholder="Search saved papers..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <span className="library-count-text">
-          {totalSaved} bookmarked publications
-        </span>
-      </div>
-
-      {totalSaved === 0 ? (
+      {!authUser ? (
         <div className="empty-panel">
           <Bookmark size={36} />
-          <h3>No Saved Papers Found</h3>
-          <p>You haven't bookmarked any papers matching this search query.</p>
-          <button className="btn primary" onClick={() => onNavigate('Discover Papers')}>
-            Discover Papers
-          </button>
+          <h3>Sign In to View Saved Papers</h3>
+          <p>Saved papers are stored per authenticated Supabase user.</p>
+          <button className="btn primary" onClick={onOpenAuth}>Sign In / Register</button>
         </div>
       ) : (
-        <div className="library-items-list">
-          {filteredCanonical.map(paper => (
-            <div className="library-paper-row" key={paper.id}>
-              <div className="paper-symbol">
-                <FileText size={18} />
-              </div>
+        <>
+          {error && (
+            <div className="status-banner error" role="alert" style={{ marginBottom: 14 }}>
+              <span>{error}</span>
+            </div>
+          )}
 
-              <div className="paper-info">
-                <button
-                  className="paper-name"
-                  onClick={() => onOpenPaper(paper)}
-                >
-                  {paper.title}
-                </button>
-                <div className="paper-meta">
-                  {paper.authors} <span>•</span> {paper.year} <span>•</span> {paper.venue} <span>•</span> {paper.topic}
-                </div>
-                {paper.tags && (
-                  <div className="tag-row">
-                    {paper.tags.map(t => (
-                      <span className="tag" key={t}>{t}</span>
-                    ))}
+          <div className="library-search-strip">
+            <div className="search-field-mini">
+              <Search size={15} />
+              <input
+                placeholder="Search saved papers..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <span className="library-count-text">{filtered.length} saved paper(s)</span>
+          </div>
+
+          {filtered.length === 0 ? (
+            <div className="empty-panel">
+              <Bookmark size={36} />
+              <h3>No Saved Papers Found</h3>
+              <p>Upload a PDF or bookmark papers from Discover Papers to save them here.</p>
+              <button className="btn primary" onClick={() => onNavigate('Discover Papers')}>
+                Discover Papers
+              </button>
+            </div>
+          ) : (
+            <div className="library-items-list">
+              {filtered.map(paper => {
+                const authorsStr = Array.isArray(paper.authors)
+                  ? paper.authors.join(', ')
+                  : (paper.authors || 'Authors unavailable')
+                return (
+                  <div className="library-paper-row" key={paper.id}>
+                    <div className="paper-symbol">
+                      <FileText size={18} />
+                    </div>
+
+                    <div className="paper-info">
+                      <button className="paper-name" onClick={() => onOpenPaper(paper)}>
+                        {paper.title}
+                      </button>
+                      <div className="paper-meta">
+                        {authorsStr}
+                        {paper.publication_year && <><span>•</span>{paper.publication_year}</>}
+                        {paper.journal && <><span>•</span>{paper.journal}</>}
+                      </div>
+                    </div>
+
+                    <div className="paper-row-actions">
+                      <button
+                        className="icon-btn cite-btn"
+                        onClick={() => setSelectedCitationPaper({
+                          ...paper,
+                          authors: authorsStr,
+                          year: paper.publication_year || '',
+                          venue: paper.journal || '',
+                        })}
+                        title="Generate Citation"
+                      >
+                        <BookOpen size={16} />
+                      </button>
+                      <button
+                        className="icon-btn delete-btn"
+                        onClick={() => onDeletePaper?.(paper.id).catch(e => setError(e.message))}
+                        title="Remove saved paper"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                      <button
+                        className="btn secondary small-btn"
+                        onClick={() => onOpenPaper(paper)}
+                      >
+                        <Sparkles size={13} /> Open
+                      </button>
+                    </div>
                   </div>
-                )}
-              </div>
-
-              <div className="paper-row-actions">
-                <button
-                  className="icon-btn cite-btn"
-                  onClick={() => setSelectedCitationPaper(paper)}
-                  title="Generate Citation"
-                >
-                  <BookOpen size={16} />
-                </button>
-                <button
-                  className="icon-btn delete-btn"
-                  onClick={() => onToggleSave(paper.id)}
-                  title="Remove bookmark"
-                >
-                  <Trash2 size={16} />
-                </button>
-                <button
-                  className="btn primary small-btn"
-                  onClick={() => onOpenPaper(paper)}
-                >
-                  <Sparkles size={13} /> AI Analysis <ArrowUpRight size={13} />
-                </button>
-              </div>
+                )
+              })}
             </div>
-          ))}
-
-          {filteredUploads.map(upload => (
-            <div className="library-paper-row uploaded" key={upload.id}>
-              <div className="paper-symbol upload-symbol">
-                <FileText size={18} />
-              </div>
-
-              <div className="paper-info">
-                <button
-                  className="paper-name"
-                  onClick={() => onOpenUpload(upload)}
-                >
-                  {upload.metadata?.title || upload.filename}
-                </button>
-                <div className="paper-meta">
-                  {upload.metadata?.author || 'Extracted manuscript'} <span>•</span> {upload.total_pages ? `${upload.total_pages} pages` : 'PDF'}
-                </div>
-                <div className="tag-row">
-                  <span className="tag uploaded-tag">Uploaded PDF</span>
-                </div>
-              </div>
-
-              <div className="paper-row-actions">
-                <button
-                  className="icon-btn delete-btn"
-                  onClick={() => onToggleUploadedSave(upload)}
-                  title="Remove upload"
-                >
-                  <Trash2 size={16} />
-                </button>
-                <button
-                  className="btn primary small-btn"
-                  onClick={() => onOpenUpload(upload)}
-                >
-                  <Sparkles size={13} /> View Analysis
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
 
       {selectedCitationPaper && (

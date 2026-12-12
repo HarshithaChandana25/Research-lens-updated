@@ -11,5 +11,9 @@ export function readStoredArray(key, fallback = []) {
 }
 
 export function writeStoredArray(key, value) {
-  localStorage.setItem(key, JSON.stringify(value))
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch (error) {
+    console.error(`Unable to write ResearchLens local storage key "${key}".`, error)
+  }
 }

@@ -1,72 +1,80 @@
-from paper_manager import supabase  
-def add_note(user_id, paper_id, note_title, note_content):
+from typing import Any
+
+from paper_manager import ensure_user_owns_paper
+from supabase_client import (
+    DatabaseOperationError,
+    ResourceNotFoundError,
+    create_supabase_client,
+    extract_response_data,
+)
+
+
+def _client(client: Any = None):
+    return client if client is not None else create_supabase_client()
+
+
+def add_note(
+    user_id: str,
+    paper_id: str,
+    note_title: str,
+    note_content: str,
+    client: Any = None,
+) -> dict[str, Any]:
+    sb = _client(client)
+    ensure_user_owns_paper(user_id, paper_id, client=sb)
+
+    data = {
+        "user_id": user_id,
+        "paper_id": paper_id,
+        "note_title": note_title.strip(),
+        "note_content": note_content.strip(),
+    }
     try:
-        data = {
-            "user_id": user_id,
-            "paper_id": paper_id,
-            "note_title": note_title,
-            "note_content": note_content
-        }
-
-        response = supabase.table("notes").insert(data).execute()
-
-        print("\nNote added successfully!")
-
-        return response.data
-
+        response = sb.table("notes").insert(data).execute()
     except Exception as error:
-        print("\nUnable to add note:")
-        print(error)
-        return None
-def view_notes(user_id, paper_id):
+        raise DatabaseOperationError("Unable to add note.") from error
+
+    rows = extract_response_data(response)
+    if not rows:
+        raise DatabaseOperationError("Note insert did not return a record.")
+    return rows[0]
+
+
+def view_notes(
+    user_id: str,
+    paper_id: str | None = None,
+    client: Any = None,
+) -> list[dict[str, Any]]:
+    sb = _client(client)
+    try:
+        query = sb.table("notes").select("*").eq("user_id", user_id)
+        if paper_id is not None:
+            query = query.eq("paper_id", paper_id)
+        response = query.order("created_at", desc=True).execute()
+    except Exception as error:
+        raise DatabaseOperationError("Unable to view notes.") from error
+
+    return extract_response_data(response)
+
+
+def delete_note(
+    user_id: str,
+    note_id: str,
+    client: Any = None,
+) -> dict[str, Any]:
+    sb = _client(client)
     try:
         response = (
-            supabase.table("notes")
-            .select("*")
-            .eq("user_id", user_id)
-            .eq("paper_id", paper_id)
-            .order("created_at", desc=True)
-            .execute()
-        )
-
-        print("\n===== RESEARCH PAPER NOTES =====")
-
-        if not response.data:
-            print("No notes found for this paper.")
-            return []
-
-        for note in response.data:
-            print("\nNote Title:", note["note_title"])
-            print("Note Content:", note["note_content"])
-            print("Note ID:", note["id"])
-            print("Created At:", note["created_at"])
-            print("--------------------------------")
-
-        return response.data
-
-    except Exception as error:
-        print("\nUnable to view notes:")
-        print(error)
-        return None
-
-def delete_note(user_id, note_id):
-    try:
-        response = (
-            supabase.table("notes")
+            sb.table("notes")
             .delete()
             .eq("user_id", user_id)
             .eq("id", note_id)
             .execute()
         )
-
-        if response.data:
-            print("\nNote deleted successfully!")
-        else:
-            print("\nNo matching note found.")
-
-        return response.data
-
     except Exception as error:
-        print("\nUnable to delete note:")
-        print(error)
-        return None
+        raise DatabaseOperationError("Unable to delete note.") from error
+
+    rows = extract_response_data(response)
+    if not rows:
+        raise ResourceNotFoundError(f"Note '{note_id}' was not found.")
+    return rows[0]

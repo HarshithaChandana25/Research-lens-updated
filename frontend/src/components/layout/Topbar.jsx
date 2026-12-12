@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Menu, ChevronRight, Search, Bell, Activity, CheckCircle2, AlertTriangle } from 'lucide-react'
+import { Menu, ChevronRight, Search, LogIn, LogOut } from 'lucide-react'
 import { checkBackendHealth } from '../../services/api'
 
 export default function Topbar({
@@ -9,6 +9,9 @@ export default function Topbar({
   onOpenMobile,
   onToast,
   onNavigate,
+  authUser = null,
+  onOpenAuth,
+  onLogout,
 }) {
   const [backendStatus, setBackendStatus] = useState({ checked: false, online: false })
 
@@ -60,28 +63,34 @@ export default function Topbar({
             onNavigate('Settings')
             onToast?.(
               backendStatus.online
-                ? 'Backend connected: FastAPI service running at 127.0.0.1:8000'
-                : 'FastAPI backend is offline. Using local academic dataset and preview mode.',
+                ? 'Backend connected: FastAPI service is reachable.'
+                : 'FastAPI backend is offline. Check Settings for connection details.',
             )
           }}
-          title={backendStatus.online ? 'FastAPI Backend Online' : 'FastAPI Offline - Demo Data Active'}
+          title={backendStatus.online ? 'FastAPI Backend Online' : 'FastAPI Backend Offline'}
         >
           <span className="status-dot" />
-          <span>{backendStatus.online ? 'FastAPI 8000' : 'Demo Mode'}</span>
+          <span>{backendStatus.online ? 'FastAPI Online' : 'Backend Offline'}</span>
         </button>
 
-        <button
-          className="icon-btn notification"
-          onClick={() => onToast?.('All paper extraction pipelines and intelligence services are operational.')}
-          aria-label="View notifications"
-        >
-          <Bell size={18} />
-          <i />
-        </button>
-
-        <div className="avatar top-avatar" title="Research Scholar">
-          RS
-        </div>
+        {authUser ? (
+          <button
+            className="btn secondary small-btn"
+            onClick={onLogout}
+            title={`Signed in as ${authUser.email}`}
+          >
+            <LogOut size={14} />
+            <span>Sign Out</span>
+          </button>
+        ) : (
+          <button
+            className="btn primary small-btn"
+            onClick={() => onOpenAuth?.('login')}
+          >
+            <LogIn size={14} />
+            <span>Sign In</span>
+          </button>
+        )}
       </div>
     </header>
   )

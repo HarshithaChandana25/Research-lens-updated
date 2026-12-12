@@ -1,113 +1,165 @@
-from paper_manager import supabase
+from typing import Any
+
+from paper_manager import ensure_user_owns_paper
+from supabase_client import (
+    DatabaseOperationError,
+    ResourceNotFoundError,
+    create_supabase_client,
+    extract_response_data,
+)
 
 
-def create_collection(user_id, collection_name, description=""):
-    try:
-        data = {
-            "user_id": user_id,
-            "collection_name": collection_name,
-            "description": description
-        }
+def _client(client: Any = None):
+    return client if client is not None else create_supabase_client()
 
-        response = supabase.table("collections").insert(data).execute()
 
-        print("\nCollection created successfully!")
-        return response.data
-
-    except Exception as error:
-        print("\nUnable to create collection:")
-        print(error)
-        return None
-def view_collections(user_id):
+def ensure_user_owns_collection(
+    user_id: str,
+    collection_id: str,
+    client: Any = None,
+) -> dict[str, Any]:
+    sb = _client(client)
     try:
         response = (
-            supabase.table("collections")
+            sb.table("collections")
+            .select("*")
+            .eq("id", collection_id)
+            .eq("user_id", user_id)
+            .execute()
+        )
+    except Exception as error:
+        raise DatabaseOperationError("Unable to verify collection ownership.") from error
+
+    rows = extract_response_data(response)
+    if not rows:
+        raise ResourceNotFoundError(f"Collection '{collection_id}' was not found.")
+    return rows[0]
+
+
+def create_collection(
+    user_id: str,
+    collection_name: str,
+    description: str = "",
+    client: Any = None,
+) -> dict[str, Any]:
+    sb = _client(client)
+    data = {
+        "user_id": user_id,
+        "collection_name": collection_name.strip(),
+        "description": description.strip(),
+    }
+    try:
+        response = sb.table("collections").insert(data).execute()
+    except Exception as error:
+        raise DatabaseOperationError("Unable to create collection.") from error
+
+    rows = extract_response_data(response)
+    if not rows:
+        raise DatabaseOperationError("Collection insert did not return a record.")
+    return rows[0]
+
+
+def view_collections(user_id: str, client: Any = None) -> list[dict[str, Any]]:
+    sb = _client(client)
+    try:
+        response = (
+            sb.table("collections")
             .select("*")
             .eq("user_id", user_id)
             .order("created_at", desc=True)
             .execute()
         )
-
-        print("\n===== YOUR RESEARCH COLLECTIONS =====")
-
-        if not response.data:
-            print("No collections found.")
-            return []
-
-        for collection in response.data:
-            print("\nCollection:", collection["collection_name"])
-            print("Description:", collection["description"])
-            print("Collection ID:", collection["id"])
-            print("--------------------------------")
-
-        return response.data
-
     except Exception as error:
-        print("\nUnable to retrieve collections:")
-        print(error)
-        return None
-def add_paper_to_collection(collection_id, paper_id):
+        raise DatabaseOperationError("Unable to retrieve collections.") from error
+
+    return extract_response_data(response)
+
+
+def add_paper_to_collection(
+    collection_id: str,
+    paper_id: str,
+    *,
+    user_id: str | None = None,
+    client: Any = None,
+) -> dict[str, Any]:
+    sb = _client(client)
+    if user_id is not None:
+        ensure_user_owns_collection(user_id, collection_id, client=sb)
+        ensure_user_owns_paper(user_id, paper_id, client=sb)
+
     try:
-        data = {
+        existing = (
+            sb.table("collection_papers")
+            .select("*")
+            .eq("collection_id", collection_id)
+            .eq("paper_id", paper_id)
+            .execute()
+        )
+        existing_rows = extract_response_data(existing)
+        if existing_rows:
+            return existing_rows[0]
+
+        response = sb.table("collection_papers").insert({
             "collection_id": collection_id,
-            "paper_id": paper_id
-        }
-
-        response = supabase.table("collection_papers").insert(data).execute()
-
-        print("\nPaper added to collection successfully!")
-        return response.data
-
+            "paper_id": paper_id,
+        }).execute()
     except Exception as error:
-        print("\nUnable to add paper to collection:")
-        print(error)
-        return None
+        raise DatabaseOperationError("Unable to add paper to collection.") from error
 
-def view_papers_in_collection(collection_id):
+    rows = extract_response_data(response)
+    if not rows:
+        raise DatabaseOperationError("Adding paper to collection did not return a record.")
+    return rows[0]
+
+
+def view_papers_in_collection(
+    collection_id: str,
+    *,
+    user_id: str | None = None,
+    client: Any = None,
+) -> list[dict[str, Any]]:
+    sb = _client(client)
+    if user_id is not None:
+        ensure_user_owns_collection(user_id, collection_id, client=sb)
+
     try:
         response = (
-            supabase.table("collection_papers")
+            sb.table("collection_papers")
             .select("paper_id, added_at, papers(*)")
             .eq("collection_id", collection_id)
             .execute()
         )
-
-        print("\n===== PAPERS IN THIS COLLECTION =====")
-
-        if not response.data:
-            print("No papers found in this collection.")
-            return []
-
-        for item in response.data:
-            paper = item.get("papers")
-
-            if paper:
-                print("\nTitle:", paper["title"])
-                print("Authors:", paper["authors"])
-                print("Year:", paper["publication_year"])
-                print("Journal:", paper["journal"])
-                print("Paper ID:", paper["id"])
-                print("--------------------------------")
-
-        return response.data
-
     except Exception as error:
-        print("\nUnable to view papers in collection:")
-        print(error)
-        return None
+        raise DatabaseOperationError("Unable to view papers in collection.") from error
 
-def remove_paper_from_collection(collection_id, paper_id):
+    return extract_response_data(response)
+
+
+def remove_paper_from_collection(
+    collection_id: str,
+    paper_id: str,
+    *,
+    user_id: str | None = None,
+    client: Any = None,
+) -> dict[str, Any]:
+    sb = _client(client)
+    if user_id is not None:
+        ensure_user_owns_collection(user_id, collection_id, client=sb)
+
     try:
-        response = supabase.table("collection_papers") \
-            .delete() \
-            .eq("collection_id", collection_id) \
-            .eq("paper_id", paper_id) \
+        response = (
+            sb.table("collection_papers")
+            .delete()
+            .eq("collection_id", collection_id)
+            .eq("paper_id", paper_id)
             .execute()
+        )
+    except Exception as error:
+        raise DatabaseOperationError("Unable to remove paper from collection.") from error
 
-        print("\nPaper removed from collection successfully!")
-
-        return response
-
-    except Exception as e:
-        print("Error removing paper from collection:", e)
-        return None
+    rows = extract_response_data(response)
+    if not rows:
+        raise ResourceNotFoundError(
+            f"Paper '{paper_id}' was not found in collection '{collection_id}'."
+        )
+    return rows[0]
