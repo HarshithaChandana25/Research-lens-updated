@@ -14,6 +14,7 @@ import { searchSemanticScholar } from '../services/semanticScholar'
 
 export default function DiscoverPapers({
   samplePapers = [],
+  databasePapers = [],
   userPapers = [],
   authUser = null,
   initialQuery = '',
@@ -34,7 +35,20 @@ export default function DiscoverPapers({
     if (initialQuery) setQuery(initialQuery)
   }, [initialQuery])
 
-  const activeList = liveResults || samplePapers.map(p => ({ ...p, isSample: true }))
+  const databaseCorpus = databasePapers.map(p => ({
+    ...p,
+    authors: Array.isArray(p.authors) ? p.authors.join(', ') : (p.authors || ''),
+    year: p.publication_year || p.year || 0,
+    venue: p.journal || p.venue || 'Unknown venue',
+    topic: p.topic || 'Database',
+    citations: p.citations || 0,
+    isDatabase: true,
+  }))
+
+  const activeList = liveResults || [
+    ...databaseCorpus,
+    ...samplePapers.map(p => ({ ...p, isSample: true })),
+  ]
 
   const topics = useMemo(() => ['All', ...new Set(activeList.map(p => p.topic).filter(Boolean))], [activeList])
   const venues = useMemo(() => ['All', ...new Set(activeList.map(p => p.venue).filter(Boolean))], [activeList])
@@ -100,7 +114,7 @@ export default function DiscoverPapers({
           <div className="eyebrow"><Compass size={14} /> CORPUS EXPLORATION & DISCOVERY</div>
           <h2>Discover Research Papers</h2>
           <p>
-            Search the live Semantic Scholar API or browse the built-in Sample Reference Corpus,
+            Browse Supabase research papers and the built-in Sample Reference Corpus, or search Semantic Scholar,
             and save papers directly into your Supabase library.
           </p>
         </div>
@@ -172,7 +186,7 @@ export default function DiscoverPapers({
         <span>
           Showing <b>{filteredPapers.length}</b> paper(s){' '}
           <span className="sample-tag" style={{ marginLeft: 8 }}>
-            {liveResults ? 'LIVE SEMANTIC SCHOLAR RESULTS' : 'SAMPLE REFERENCE CORPUS'}
+            {liveResults ? 'LIVE SEMANTIC SCHOLAR RESULTS' : 'SUPABASE + SAMPLE REFERENCE CORPUS'}
           </span>
         </span>
       </div>
@@ -204,6 +218,7 @@ export default function DiscoverPapers({
               <div className="paper-discover-card" key={paper.id}>
                 <div className="card-top-row">
                   <div className="card-badge-group">
+                    {paper.isDatabase && <span className="status-pill green">Supabase</span>}
                     {paper.isSample && <span className="sample-tag">SAMPLE</span>}
                     {paper.isLiveApiResult && <span className="status-pill green">Semantic Scholar</span>}
                     <span className="topic-badge">{paper.topic}</span>

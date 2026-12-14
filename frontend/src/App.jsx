@@ -36,6 +36,7 @@ import {
 import {
   createPaper,
   fetchUserPapers,
+  fetchDiscoverPapers,
   deleteUserPaper,
   fetchCollections,
   createCollection,
@@ -74,6 +75,7 @@ export default function App() {
   const [syncError, setSyncError] = useState('')
 
   const [userPapers, setUserPapers] = useState([])
+  const [databasePapers, setDatabasePapers] = useState([])
   const [sessionUploads, setSessionUploads] = useState([]) // Extracted text in active memory (not persisted in localStorage)
   const [analysisHistory, setAnalysisHistory] = useState([])
   const [collections, setCollections] = useState([])
@@ -121,6 +123,7 @@ export default function App() {
     try {
       const [
         papersRes,
+        discoverRes,
         analysesRes,
         collectionsRes,
         notesRes,
@@ -130,6 +133,7 @@ export default function App() {
         trendsRes,
       ] = await Promise.all([
         fetchUserPapers(),
+        fetchDiscoverPapers().catch(() => ({ papers: [] })),
         fetchAnalysisHistory(),
         fetchCollections(),
         fetchNotes(),
@@ -140,6 +144,7 @@ export default function App() {
       ])
 
       setUserPapers(papersRes?.papers || [])
+      setDatabasePapers(discoverRes?.papers || [])
       setAnalysisHistory(analysesRes?.analyses || [])
       setCollections(collectionsRes?.collections || [])
       setNotes(notesRes?.notes || [])
@@ -449,6 +454,7 @@ export default function App() {
           {currentPage === 'Discover Papers' && (
             <DiscoverPapers
               samplePapers={samplePapers}
+              databasePapers={databasePapers}
               userPapers={userPapers}
               authUser={authUser}
               initialQuery={searchQuery}

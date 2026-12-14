@@ -127,6 +127,26 @@ def list_papers(
         raise handle_service_error(error) from None
 
 
+
+@router.get("/discover", response_model=PaperListResponse)
+def discover_papers(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    client: Any = Depends(get_user_client),
+):
+    try:
+        response = (
+            client.table("papers")
+            .select("*")
+            .order("created_at", desc=True)
+            .execute()
+        )
+        papers = response.data or []
+        return PaperListResponse(
+            papers=[PaperRecord(**paper) for paper in papers],
+            total=len(papers),
+        )
+    except Exception as error:
+        raise handle_service_error(error) from None
 @router.get("/saved", response_model=SavedPapersResponse)
 def list_saved_papers(
     current_user: AuthenticatedUser = Depends(get_current_user),

@@ -156,3 +156,9 @@ export async function fetchKnowledgeGraph() {
 export async function fetchResearchTrends() {
   return requestJson('/api/trends/', { method: 'GET' })
 }
+
+export async function fetchDiscoverPapers() {
+  return requestJson('/api/papers/discover', {
+    method: 'GET',
+  })
+}
