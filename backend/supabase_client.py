@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 import os
 import uuid
 from pathlib import Path
@@ -13,6 +13,7 @@ from supabase import Client, ClientOptions, create_client
 logger = logging.getLogger(__name__)
 
 _ENV_PATH = Path(__file__).resolve().parent / ".env"
+load_dotenv(dotenv_path=_ENV_PATH, override=False)
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -40,7 +41,6 @@ class AuthenticatedUser(BaseModel):
 
 
 def _env_str(name: str) -> str:
-    load_dotenv(dotenv_path=_ENV_PATH, override=False)
     value = os.getenv(name)
     return value.strip() if isinstance(value, str) else ""
 
@@ -191,3 +191,5 @@ def extract_response_data(response: Any) -> list[dict[str, Any]]:
     if isinstance(data, dict):
         return [data]
     return []
+
+
